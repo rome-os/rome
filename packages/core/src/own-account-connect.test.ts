@@ -5,10 +5,7 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
-import {
-  createLinkedInDescriptor,
-  linkedinMessaging,
-} from "./connections/kinds/linkedin/descriptor.js";
+import { linkedinService, linkedinMessaging } from "./connections/kinds/linkedin/service.js";
 import type { LinkedInSyncSink } from "./connections/kinds/linkedin/linkedin-sync.js";
 import { fakeOpencli, sharedBrowser } from "./connections/kinds/linkedin/test-fakes.js";
 import { DrizzleConnectionsRepository } from "./connections/repository-db.js";
@@ -57,10 +54,10 @@ describe("ownAccountConnected", () => {
     const members = memberContext(db);
     const guardian = await guardianSeatCreated(members, { accounts: [] });
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-    const { descriptor, messaging } = makePasteTalk({ whose });
+    const { service, messaging } = makePasteTalk({ whose });
     registry.register(
       {
-        ...descriptor,
+        ...service,
         signIn: setup,
       },
       { messaging },
@@ -152,7 +149,7 @@ describe("a LinkedIn connect", () => {
     registry = new ConnectionRegistry({ repository: store });
     const whoami: { current: object } = { current: withMemberId };
     registry.register(
-      createLinkedInDescriptor({
+      linkedinService({
         syncSinkOf: () => ({}) as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,

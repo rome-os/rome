@@ -25,11 +25,8 @@ import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
 import { createTestDb, type TestDb } from "./db.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
-import {
-  makeSlackAppDescriptor,
-  slackAppMessaging,
-} from "../connections/kinds/slack-app/descriptor.js";
-import { SLACK_APP_KIND } from "../connections/kinds/slack-app/descriptor.js";
+import { slackAppService, slackAppMessaging } from "../connections/kinds/slack-app/service.js";
+import { SLACK_APP_KIND } from "../connections/kinds/slack-app/service.js";
 import {
   depositSignature,
   SLACK_DEPOSIT_HEADER,
@@ -110,7 +107,7 @@ describe("a Slack app backlog, end to end", () => {
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
     registry.register(
-      makeSlackAppDescriptor({
+      slackAppService({
         readBack: async () => {},
         api: {
           readGates: slackReadGates,

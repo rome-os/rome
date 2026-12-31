@@ -11,12 +11,12 @@ import { slackReadGates } from "./read-gate.js";
 import type { SlackAppClient, SlackAppWebApi } from "./web-api.js";
 import type { SetupForm, SetupInteraction, SetupView } from "../../setup/types.js";
 import {
-  makeSlackAppDescriptor,
+  slackAppService,
   slackAppMessaging,
   makeSlackAppSetup,
   REAPPROVE_FOR_GATEWAY,
-  type SlackAppDescriptorDeps,
-} from "./descriptor.js";
+  type SlackAppDeps,
+} from "./service.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 import type { ChatId } from "@rome-os/app-runtime";
 
@@ -92,7 +92,7 @@ function fakeApi(overrides: Partial<SlackAppClient> = {}): SlackAppClient {
   };
 }
 
-const depsWith = (overrides: Partial<SlackAppDescriptorDeps>): SlackAppDescriptorDeps => ({
+const depsWith = (overrides: Partial<SlackAppDeps>): SlackAppDeps => ({
   readBack: async () => {},
   api: fakeApi(),
   cloud: cloud({}, [[WORKSPACE]]),
@@ -100,9 +100,8 @@ const depsWith = (overrides: Partial<SlackAppDescriptorDeps>): SlackAppDescripto
   approval: fast,
   ...overrides,
 });
-const descriptor = (overrides: Partial<SlackAppDescriptorDeps> = {}) =>
-  makeSlackAppDescriptor(depsWith(overrides));
-const messagingWith = (overrides: Partial<SlackAppDescriptorDeps> = {}) =>
+const service = (overrides: Partial<SlackAppDeps> = {}) => slackAppService(depsWith(overrides));
+const messagingWith = (overrides: Partial<SlackAppDeps> = {}) =>
   slackAppMessaging(depsWith(overrides));
 
 const ACCOUNT = { id: "T_A/U_BOT", name: "Acme (T_A)", displayName: "Rome (Acme)" };
@@ -683,9 +682,9 @@ describe("a workspace approved again after Slack gave Rome another bot there", (
 });
 
 describe("disconnecting the Slack app in Rome (R8)", () => {
-  const disconnect = (overrides: Parameters<typeof descriptor>[0], material: SecretRecord) =>
+  const disconnect = (overrides: Parameters<typeof service>[0], material: SecretRecord) =>
     Effect.runPromise(
-      descriptor(overrides).revoke!(
+      service(overrides).revoke!(
         heldAccount({
           material,
           expiresAt: "never",
@@ -754,7 +753,7 @@ describe("disconnecting the Slack app in Rome (R8)", () => {
 describeMessagingAdapter("slack_app", () => {
   const sent: { to: string; text: string }[] = [];
   let id = 0;
-  const deps: Partial<SlackAppDescriptorDeps> = {
+  const deps: Partial<SlackAppDeps> = {
     api: fakeApi({
       postMessage: (_team, message) =>
         Effect.sync(() => {
@@ -766,7 +765,7 @@ describeMessagingAdapter("slack_app", () => {
   return {
     credential: { material: MATERIAL, expiresAt: "never" },
     account: ACCOUNT,
-    descriptor: descriptor(deps),
+    service: service(deps),
     messaging: messagingWith(deps),
     chatId: "D1" as ChatId,
     heardIn: { chatId: "D1", accountId: "T_A/U_GUARDIAN" },

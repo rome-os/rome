@@ -2,7 +2,7 @@
 
 import { Effect } from "effect";
 import { CredentialRejected, RenewalUnavailable } from "./errors.js";
-import type { Service } from "./service-adapter.js";
+import type { Service } from "./service.js";
 import type { Credential, SecretRecord } from "./types.js";
 
 /** The renewal of a credential only the guardian can replace: a pasted token,

@@ -3,7 +3,7 @@
 // Invariants the store and tests hold:
 //  1. Runtime never reads inside `material`, only the envelope (`expiresAt`, `scopes`, kind).
 //  2. Rehydration needs code, never the guardian: a persisted credential and
-//     its descriptor give a live capability at boot.
+//     its service give a live capability at boot.
 //  3. A grant records outcomes only: no step or flow state, no scheme-specific
 //     fields.
 //  4. A grant has no guardian-facing identity of its own. Giving a grant mints

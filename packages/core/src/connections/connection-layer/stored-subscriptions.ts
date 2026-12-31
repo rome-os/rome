@@ -4,7 +4,7 @@
 // lint/connection-events.ts names the files that may use this.
 
 import type { Effect } from "effect";
-import type { NoAnswer } from "../service-adapter.js";
+import type { NoAnswer } from "../service.js";
 import type { NotRun, Source } from "./connections.js";
 
 export interface StoredSubscriptions {

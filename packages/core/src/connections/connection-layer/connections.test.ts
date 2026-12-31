@@ -4,7 +4,7 @@
 import { expect, it } from "@rstest/core";
 import { Effect } from "effect";
 import { NO_EVENTS } from "../../test/no-events.js";
-import type { ServiceTool } from "../service-adapter.js";
+import type { ServiceTool } from "../service.js";
 import { type NotRun, RomeConnections, type HeldConnection, type ToolCall } from "./connections.js";
 
 /** A tool with an argument of its own that is called `account`. */

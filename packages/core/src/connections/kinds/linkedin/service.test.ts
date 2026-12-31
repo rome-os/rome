@@ -5,11 +5,7 @@ import { Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
 import type { Credential } from "../../types.js";
-import {
-  createLinkedInDescriptor,
-  linkedinMessaging,
-  type LinkedInDescriptorDeps,
-} from "./descriptor.js";
+import { linkedinService, linkedinMessaging, type LinkedInDeps } from "./service.js";
 import type { OpencliResult, RunOpencli } from "./linkedin-cli.js";
 import type { LinkedInMessageInput, LinkedInSyncSink } from "./linkedin-sync.js";
 import { fakeOpencli, settled, sharedBrowser } from "./test-fakes.js";
@@ -42,7 +38,7 @@ describe("connecting LinkedIn", () => {
     const probes = rs.fn(async (_args: string[]) => answer());
     const openLoginTab = rs.fn(async () => true);
     const show = rs.fn();
-    const setup = createLinkedInDescriptor({
+    const setup = linkedinService({
       syncSinkOf: () => ({}) as LinkedInSyncSink,
       minIntervalMs: 60_000,
       maxIntervalMs: 60_000,
@@ -93,7 +89,7 @@ describe("connecting LinkedIn", () => {
     const minute = 60_000;
     const time = clock();
     let probes = 0;
-    const setup = createLinkedInDescriptor({
+    const setup = linkedinService({
       syncSinkOf: () => ({}) as LinkedInSyncSink,
       minIntervalMs: minute,
       maxIntervalMs: minute,
@@ -128,7 +124,7 @@ describe("connecting LinkedIn", () => {
 describe("renewing the LinkedIn session", () => {
   const renewOn = (answer: OpencliResult) =>
     Effect.runPromise(
-      createLinkedInDescriptor({
+      linkedinService({
         syncSinkOf: () => ({}) as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
@@ -328,7 +324,7 @@ describeMessagingAdapter("linkedin", () => {
     upsertThreads: async () => {},
     upsertMessages: async () => {},
   } as unknown as LinkedInSyncSink;
-  const deps: LinkedInDescriptorDeps = {
+  const deps: LinkedInDeps = {
     syncSinkOf: () => syncSink,
     minIntervalMs: 60_000,
     maxIntervalMs: 60_000,
@@ -350,7 +346,7 @@ describeMessagingAdapter("linkedin", () => {
     ),
   };
   return {
-    descriptor: createLinkedInDescriptor(deps),
+    service: linkedinService(deps),
     messaging: linkedinMessaging(deps),
     credential: cred,
     account: { id: "12345", name: "ada", handle: "ada" },

@@ -24,8 +24,8 @@ import {
 import { type Connections, NotRun } from "../../connections/connection-layer/connections.js";
 import { CredentialRejected } from "../../connections/errors.js";
 import type { HttpResponse } from "../../connections/http-call.js";
-import { DISCORD_APP_KIND } from "../../connections/kinds/discord-app/descriptor.js";
-import type { ToolResult } from "../../connections/service-adapter.js";
+import { DISCORD_APP_KIND } from "../../connections/kinds/discord-app/service.js";
+import type { ToolResult } from "../../connections/service.js";
 import type { Connection } from "../../connections/types.js";
 import type { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 

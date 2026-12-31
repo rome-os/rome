@@ -1,6 +1,6 @@
 // Telegram user-account connection integration. Channel contract: docs/architecture/channels.md.
 //
-// Unlike the bot channel (kinds/telegram/descriptor.ts), this is a *user* session:
+// Unlike the bot channel (kinds/telegram/service.ts), this is a *user* session:
 // a single grant holding a GramJS StringSession plus the account
 // identity fields (apiId/apiHash/phoneNumber/userId/…). The grant comes from
 // the setup coroutine (`makeTelegramUserSetup`
@@ -30,7 +30,7 @@
 // NewMessage stream + GramJS reconnection own transport health, so a probe blip
 // stays silent. The probe is a private idiom of this one integration (the only
 // channel with silent-death sessions), NOT a health-check surface on the
-// descriptor contract. No concurrent-relogin version guard is needed: the
+// service contract. No concurrent-relogin version guard is needed: the
 // registry already drops faults from superseded epochs (a re-login rebuilds the
 // epoch and the old epoch's in-flight probe fault is discarded).
 
@@ -47,7 +47,7 @@ import { CredentialRejected, Disconnected } from "../../errors.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { askUntil } from "../../setup/ask-until.js";
-import type { Service } from "../../service-adapter.js";
+import type { Service } from "../../service.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { Account, SecretRecord } from "../../types.js";
 import { directoryCursorOffset, directoryPage } from "../../directory-page.js";
@@ -224,7 +224,7 @@ export function makeTelegramUserSetup(deps: { openLogin: OpenTelegramUserLogin }
 export const TELEGRAM_USER_SESSION_PROBE_INTERVAL_MS = 4 * 60 * 60 * 1000;
 
 /**
- * Runtime deps for the descriptor. `probeIntervalMs` overrides the session-probe
+ * Runtime deps for the service. `probeIntervalMs` overrides the session-probe
  * cadence — a test seam only (real callers take the 4-hour default); no other
  * runtime dep is threaded from index.ts.
  */
@@ -239,8 +239,8 @@ export interface TelegramUserDeps {
 const refusalOr = (error: Error): Error =>
   isTelegramUserSessionRejected(error) ? new CredentialRejected({ cause: error }) : error;
 
-/** Build the Telegram-user descriptor. */
-export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Service {
+/** Build the Telegram-user service. */
+export function telegramUserService(deps: TelegramUserDeps = {}): Service {
   return {
     id: "telegram_user",
     name: LABEL,

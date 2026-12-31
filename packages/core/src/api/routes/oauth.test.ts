@@ -63,7 +63,7 @@ rs.mock("../../connections/oauth/oauth-providers.js", () => ({
   GITHUB_PROVIDERS: new Set(["github"]),
   getEnabledOAuthProviders: () => ["github"],
   isEnabledOAuthProvider: () => true,
-  OAUTH_PROVIDER_DESCRIPTORS: {
+  OAUTH_PROVIDER_INFO: {
     google: { label: "Google", description: "" },
     github: { label: "GitHub", description: "" },
   },
@@ -73,7 +73,7 @@ import { createTestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { keepGithubShellCopies } from "../../connections/github/shell-copies.js";
-import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
+import { oauthTestService } from "../../connections/oauth/test-service.js";
 import type { ApiDeps } from "../deps.js";
 import { verifySession } from "../../access/auth.js";
 import { oauthRoutes } from "./oauth.js";
@@ -92,7 +92,7 @@ function makeRegistry(): ConnectionRegistry {
   const registry = new ConnectionRegistry({ repository });
   keepGithubShellCopies(registry, repository);
   for (const provider of ["github", "google"] as const) {
-    registry.register(oauthDescriptor(provider), { savedAs: provider });
+    registry.register(oauthTestService(provider), { savedAs: provider });
   }
   return registry;
 }

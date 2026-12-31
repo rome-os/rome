@@ -17,7 +17,7 @@ function setup(onEvent?: (event: ConnectionEvent) => void) {
     },
   });
   const fixture = makePasteTalk();
-  registry.register(fixture.descriptor, fixture);
+  registry.register(fixture.service, fixture);
   return { registry, repository, fixture, heard, close };
 }
 

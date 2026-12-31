@@ -17,7 +17,7 @@ import { credentialFromBundle } from "../providers-import.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
 import type { Credential } from "../types.js";
-import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
+import { oauthService } from "../oauth/service.js";
 import { hashArgs } from "../../apps/actions/replay.js";
 import { ConnectionActions } from "../connection-actions.js";
 import { RomeConnections } from "../connection-layer/connections.js";
@@ -149,7 +149,7 @@ async function connectedRome() {
     repository: new DrizzleConnectionsRepository(db),
   });
   registry.register(
-    makeOAuthProviderDescriptor(
+    oauthService(
       "notion",
       {
         beginRedirect: async () => "https://cloud.test/authorize",

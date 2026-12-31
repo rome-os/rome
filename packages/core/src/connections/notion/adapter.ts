@@ -1,6 +1,6 @@
 import { Deferred, Effect } from "effect";
 import { callerOf } from "../built-in-tool.js";
-import { followNothing, type Service } from "../service-adapter.js";
+import { followNothing, type Service } from "../service.js";
 import type { Workspace } from "./api.js";
 import { call } from "./call.js";
 import { write } from "./write.js";

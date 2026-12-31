@@ -13,7 +13,7 @@ import { keepEarlierEvents } from "../connections/github/earlier-events.js";
 import { githubFormerUrls, githubReceiver } from "../connections/github/former-urls.js";
 import { githubSubscriptions } from "../connections/github/subscriptions.js";
 import { heldConnections } from "../connections/held-connections.js";
-import { makeOAuthProviderDescriptor } from "../connections/oauth/descriptor.js";
+import { oauthService } from "../connections/oauth/service.js";
 import { PostedEvents } from "../connections/posted-events.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
@@ -148,7 +148,7 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
     const notHere = () => Promise.reject(new Error("this test connects by giving a grant"));
     for (const each of ["github", "github_app"] as const)
       registry.register(
-        makeOAuthProviderDescriptor(
+        oauthService(
           each,
           { beginRedirect: notHere, redeem: notHere },
           posted,

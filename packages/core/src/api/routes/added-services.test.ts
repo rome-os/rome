@@ -24,11 +24,11 @@ import {
   NoAnswer,
   type ServiceTool,
   type ToolResult,
-} from "../../connections/service-adapter.js";
+} from "../../connections/service.js";
 import { remoteMcp } from "../../connections/mcp/adapter.js";
 import { signIn } from "../../connections/mcp/sign-in.js";
 import { standInMcpServer } from "../../connections/mcp/stand-in-server.js";
-import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
+import { oauthTestService } from "../../connections/oauth/test-service.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { SetupManager } from "../../connections/setup/manager.js";
@@ -102,7 +102,7 @@ function world(real?: AddedServiceAccess) {
         if (event.kind === "disconnected") added.remove(tx, event.connection.connectionKind);
       },
     });
-    registry.register(oauthDescriptor("notion"));
+    registry.register(oauthTestService("notion"));
     const added = new RomeAddedServices({ db, registry, access });
     running.push(added);
     added.registerAll();

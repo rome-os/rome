@@ -45,9 +45,9 @@ function migratedSystemImage(): Buffer {
   return migratedImage;
 }
 
-/** The kinds of link the built-in descriptors declare, for tests that build a
+/** The kinds of link the built-in services declare, for tests that build a
  *  channel record without a registry. `wiring/connection-kinds.test.ts`
- *  keeps it in step with the descriptors. */
+ *  keeps it in step with the services. */
 export const BUILTIN_ACCOUNT_LINKS: Readonly<Record<string, AccountLink>> = {
   feishu: "own_account",
   telegram: "own_account",

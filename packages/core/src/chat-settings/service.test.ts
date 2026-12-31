@@ -7,7 +7,7 @@ import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import type { Channels } from "../chats/connected-accounts/connected-account.js";
 import { connectionPorts } from "../chats/connected-accounts/connection-ports.js";
-import type { Service } from "../connections/service-adapter.js";
+import type { Service } from "../connections/service.js";
 import { chatsWiring } from "../chats-wiring.js";
 import { openChannelChat } from "../connections/open-chat.js";
 import { startChannelChat } from "../connections/channel-chat.js";

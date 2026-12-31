@@ -18,7 +18,7 @@ import { createLogger } from "../logger.js";
 import { makeFiberRuntime } from "./actor/fibers.js";
 import { addedServiceId } from "./added-service-id.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { Service, ServiceTool } from "./service-adapter.js";
+import type { Service, ServiceTool } from "./service.js";
 import { askUntil } from "./setup/ask-until.js";
 import type { Person, SetupGrant, SetupInteraction, SignIn } from "./setup/types.js";
 import type { Access, Credential, Held } from "./types.js";

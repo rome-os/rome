@@ -1,6 +1,6 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { toolData, toolError } from "../built-in-tool.js";
-import type { ToolResult } from "../service-adapter.js";
+import type { ToolResult } from "../service.js";
 import type { RomeConnections } from "../connection-layer/connections.js";
 import { notionPages } from "./pages.js";
 

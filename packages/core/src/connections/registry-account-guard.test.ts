@@ -2,7 +2,7 @@
 // Connection of the service already holds, directly and through a SetupManager
 // setup. Observed through the ledger and the setup state.
 
-import type { Service } from "./service-adapter.js";
+import type { Service } from "./service.js";
 import { Effect } from "effect";
 import { describe, expect, it } from "@rstest/core";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
@@ -18,10 +18,10 @@ import type { Credential } from "./types.js";
 
 const SERVICE = "fake-telegram";
 
-/** The paste-talk descriptor, whose accounts are bots. */
-function botIdDescriptor(setup?: SetupFn): Service {
-  const { descriptor } = makePasteTalk();
-  return setup ? { ...descriptor, signIn: setup } : descriptor;
+/** The paste-talk service, whose accounts are bots. */
+function botIdService(setup?: SetupFn): Service {
+  const { service } = makePasteTalk();
+  return setup ? { ...service, signIn: setup } : service;
 }
 
 const credentialFor = (token: string): Credential => ({
@@ -36,7 +36,7 @@ function setupRegistry(setup?: SetupFn) {
   const db = createTestDb();
   const ledger = new DrizzleConnectionsRepository(db.db);
   const registry = new ConnectionRegistry({ repository: ledger });
-  registry.register(botIdDescriptor(setup), makePasteTalk());
+  registry.register(botIdService(setup), makePasteTalk());
   return { ...db, ledger, registry };
 }
 
@@ -49,7 +49,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       repository: ledger,
       onEvent: (_tx, event) => events.push(`${event.kind}:${event.connection.id}`),
     });
-    registry.register(botIdDescriptor(), makePasteTalk());
+    registry.register(botIdService(), makePasteTalk());
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, {
@@ -143,7 +143,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(db.db),
     });
-    registry.register(botIdDescriptor(), makePasteTalk());
+    registry.register(botIdService(), makePasteTalk());
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, {
@@ -481,9 +481,9 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      const { descriptor, messaging } = makePasteTalk();
-      registry.register({ ...descriptor, id: "telegram" }, { messaging });
-      registry.register({ ...descriptor, id: "telegram_user" }, { messaging });
+      const { service, messaging } = makePasteTalk();
+      registry.register({ ...service, id: "telegram" }, { messaging });
+      registry.register({ ...service, id: "telegram_user" }, { messaging });
       const bot = await registry.connect("telegram");
       await registry.giveGrant("telegram", bot.id, {
         credential: credentialFor("t-1"),
@@ -517,8 +517,8 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      const { descriptor, messaging } = makePasteTalk();
-      registry.register({ ...descriptor, id: "feishu" }, { messaging });
+      const { service, messaging } = makePasteTalk();
+      registry.register({ ...service, id: "feishu" }, { messaging });
       const feishu = await registry.connect("feishu");
       await registry.giveGrant("feishu", feishu.id, {
         credential: credentialFor("t-1"),
@@ -584,7 +584,7 @@ describe("ConnectionRegistry account participants", () => {
         }
       },
     });
-    registry.register(botIdDescriptor());
+    registry.register(botIdService());
     try {
       await registry.giveGrant(SERVICE, undefined, {
         credential: credentialFor("t-1"),
@@ -631,7 +631,7 @@ describe("ConnectionRegistry account records", () => {
         if (event.kind === "disconnected") records.vacate(tx, connection.id);
       },
     });
-    registry.register(botIdDescriptor());
+    registry.register(botIdService());
     return { ...db, records, registry };
   }
 

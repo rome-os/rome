@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { SetupSession } from "../../setup/session.js";
 import type { SetupForm, SetupGrant, SetupView } from "../../setup/types.js";
 import { heldAccount } from "../../test-fixtures.js";
-import { FeishuSetupFailed, makeFeishuSetup } from "./descriptor.js";
+import { FeishuSetupFailed, makeFeishuSetup } from "./service.js";
 
 describe("Feishu credential setup", () => {
   it("validates manual credentials and grants without granting guardian authority", async () => {

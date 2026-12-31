@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import { oauthTestService } from "../oauth/test-service.js";
 import { heldAccount, acting } from "../test-fixtures.js";
 
 const FROM = "guardian@example.com";
@@ -12,7 +12,7 @@ const message = {
 };
 const open = () =>
   acting(
-    oauthDescriptor("google").open!(
+    oauthTestService("google").open!(
       heldAccount({
         material: { accessToken: "test-token" },
         expiresAt: "never",

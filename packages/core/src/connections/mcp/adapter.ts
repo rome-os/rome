@@ -11,12 +11,7 @@ import { Data, Deferred, Duration, Effect, Exit, Fiber, RcRef, Scope } from "eff
 import { toolError } from "../built-in-tool.js";
 import { CredentialRejected } from "../errors.js";
 import { neverSent } from "../http-call.js";
-import {
-  followNothing,
-  NoAnswer,
-  type ServiceClient,
-  type ToolResult,
-} from "../service-adapter.js";
+import { followNothing, NoAnswer, type ServiceClient, type ToolResult } from "../service.js";
 import type { Held } from "../types.js";
 import { renew, tokenOf } from "./credential.js";
 import {

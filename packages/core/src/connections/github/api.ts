@@ -10,7 +10,7 @@ import {
 } from "../http-call.js";
 import { githubGateway, sharedFollows } from "../github-app/gateway.js";
 import type { PostedEvents } from "../posted-events.js";
-import type { NoAnswer, Service } from "../service-adapter.js";
+import type { NoAnswer, Service } from "../service.js";
 import type { Credential } from "../types.js";
 import { GITHUB_EVENTS, keyOf, targetOf } from "./events.js";
 import { followGithub } from "./follow.js";

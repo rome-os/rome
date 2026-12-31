@@ -1,4 +1,4 @@
-// The WhatsApp descriptor over the real adapter and a fake socket: write-through
+// The WhatsApp service over the real adapter and a fake socket: write-through
 // to the capability's own state, fault mapping, starting and stopping.
 
 import { promised } from "../../promised.js";
@@ -14,7 +14,7 @@ import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import type { Message } from "../../messaging/message.js";
 import type { Credential, RuntimeKit, SecretRecord } from "../../types.js";
-import { createWhatsAppDescriptor, whatsappMessaging } from "./descriptor.js";
+import { whatsappService, whatsappMessaging } from "./service.js";
 import { createWhatsAppAuthState } from "./auth-state.js";
 import { WhatsAppUnavailable } from "./errors.js";
 import type { OpenWhatsAppSocket } from "./socket.js";
@@ -50,7 +50,7 @@ const runtimeKit = (
   }).kit;
 
 /** Minimal session material: empty strings → createWhatsAppAuthState uses
- *  initAuthCreds()/{} (the descriptor asSessionMaterial default path). */
+ *  initAuthCreds()/{} (the service asSessionMaterial default path). */
 const sessionCred = (): Credential => ({
   material: { creds: "", keys: "" },
   expiresAt: "never",
@@ -88,9 +88,9 @@ const closed = (statusCode: number) => ({
   lastDisconnect: { error: Object.assign(new Error("closed"), { output: { statusCode } }) },
 });
 
-describe("whatsapp descriptor shape", () => {
+describe("whatsapp service shape", () => {
   it("setup-driven scheme: renew is fix", async () => {
-    const scheme = createWhatsAppDescriptor({ syncSinkOf: () => noSync });
+    const scheme = whatsappService({ syncSinkOf: () => noSync });
     await expect(
       Effect.runPromise(scheme.renew(heldAccount(sessionCred()))),
     ).rejects.toBeInstanceOf(CredentialRejected);
@@ -174,7 +174,7 @@ describe("whatsapp descriptor shape", () => {
   });
 });
 
-describe("whatsapp descriptor — the session as the capability's own state", () => {
+describe("whatsapp service — the session as the capability's own state", () => {
   it("starts from the session it kept, not the one it was paired with", async () => {
     const kept = createWhatsAppAuthState(null, () => Effect.void);
     await kept.state.keys.set({ session: { "u@s.whatsapp.net": new Uint8Array([7]) } });
@@ -315,12 +315,12 @@ describe("whatsapp Talker fault mapping", () => {
   });
 });
 
-describe("whatsapp descriptor over a real registry", () => {
+describe("whatsapp service over a real registry", () => {
   function setup() {
     const whatsapp = fakeWhatsApp({ id: "1234567890@s.whatsapp.net" });
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(
-      createWhatsAppDescriptor({ syncSinkOf: () => noSync, openSocket: whatsapp.openSocket }),
+      whatsappService({ syncSinkOf: () => noSync, openSocket: whatsapp.openSocket }),
       {
         messaging: whatsappMessaging({ syncSinkOf: () => noSync, openSocket: whatsapp.openSocket }),
       },
@@ -423,7 +423,7 @@ describeMessagingAdapter("whatsapp", () => {
   const { openSocket, sockets } = fakeWhatsApp({ id: "15550002222:1@s.whatsapp.net" });
   let id = 0;
   return {
-    descriptor: createWhatsAppDescriptor({ syncSinkOf: () => noSync, openSocket }),
+    service: whatsappService({ syncSinkOf: () => noSync, openSocket }),
     messaging: whatsappMessaging({ syncSinkOf: () => noSync, openSocket }),
     credential: sessionCred(),
     account: { id: "15550002222@s.whatsapp.net", name: "+15550002222" },

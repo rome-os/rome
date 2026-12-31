@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { CredentialRejected } from "../errors.js";
 import { actionResultOf } from "../connection-actions.js";
 import { heldAccount, acting } from "../test-fixtures.js";
-import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import { oauthTestService } from "../oauth/test-service.js";
 
 const STORE = "acme.myshopify.com";
 const PATH = "/admin/api/2026-10/graphql.json";
@@ -21,7 +21,7 @@ function setup(answer: (url: URL, init: RequestInit) => Promise<Response>) {
   const fetch = rs.fn(answer);
   rs.stubGlobal("fetch", fetch);
   const act = acting(
-    oauthDescriptor("shopify").open!(
+    oauthTestService("shopify").open!(
       heldAccount(
         {
           material: { accessToken: "shpat_x" },

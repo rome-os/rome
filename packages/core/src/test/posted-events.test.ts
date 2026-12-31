@@ -18,7 +18,7 @@ import {
 import { CredentialRejected } from "../connections/errors.js";
 import { NotSent } from "../connections/http-call.js";
 import { type Known, PostedEvents, type PostingService } from "../connections/posted-events.js";
-import { type EventSource, NoAnswer, type Progress } from "../connections/service-adapter.js";
+import { type EventSource, NoAnswer, type Progress } from "../connections/service.js";
 import { NO_EVENTS } from "./no-events.js";
 
 const HOUR = 60 * 60_000;

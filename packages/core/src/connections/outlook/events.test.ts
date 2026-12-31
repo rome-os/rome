@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import type { MailFailed, MailPage, MailRefused } from "../mail-events.js";
-import { NoAnswer } from "../service-adapter.js";
+import { NoAnswer } from "../service.js";
 import { Mailbox, OUTLOOK_ADDRESS } from "./api.js";
 import { outlookMail, type OutlookPlace } from "./events.js";
 import { OUTLOOK_SUBSCRIPTION_RESOURCE } from "./subscription.js";

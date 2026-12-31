@@ -19,37 +19,28 @@ import {
 import { accessFromBundle, credentialFromBundle } from "../connections/providers-import.js";
 import type { ConnectionRegistry } from "../connections/index.js";
 import type { Commands } from "../connections/command.js";
-import { agentsMessaging, makeAgentsDescriptor } from "../connections/kinds/agents/descriptor.js";
+import { agentsMessaging, agentsService } from "../connections/kinds/agents/service.js";
+import { discordMessaging, discordService } from "../connections/kinds/discord/service.js";
+import { emailMessaging, emailService } from "../connections/kinds/email/service.js";
+import { telegramService, telegramMessaging } from "../connections/kinds/telegram/service.js";
 import {
-  discordMessaging,
-  makeDiscordDescriptor,
-} from "../connections/kinds/discord/descriptor.js";
-import { emailMessaging, makeEmailDescriptor } from "../connections/kinds/email/descriptor.js";
-import {
-  makeTelegramDescriptor,
-  telegramMessaging,
-} from "../connections/kinds/telegram/descriptor.js";
-import {
-  makeTelegramUserDescriptor,
+  telegramUserService,
   telegramUserMessaging,
-} from "../connections/kinds/telegram-user/descriptor.js";
-import { makeOAuthProviderDescriptor, oauthKindOf } from "../connections/oauth/descriptor.js";
+} from "../connections/kinds/telegram-user/service.js";
+import { oauthService, oauthKindOf } from "../connections/oauth/service.js";
 import { createRomeCloudAgentsClient } from "../connections/kinds/agents/rome-cloud-agents.js";
 import type { PostedEvents } from "../connections/posted-events.js";
 import {
-  makeSlackAppDescriptor,
+  slackAppService,
   SLACK_APP_KIND,
-  type SlackAppDescriptorDeps,
+  type SlackAppDeps,
   slackAppMessaging,
-} from "../connections/kinds/slack-app/descriptor.js";
-import {
-  createWhatsAppDescriptor,
-  whatsappMessaging,
-} from "../connections/kinds/whatsapp/descriptor.js";
+} from "../connections/kinds/slack-app/service.js";
+import { whatsappService, whatsappMessaging } from "../connections/kinds/whatsapp/service.js";
 import type { ChatSettingsPort } from "../connections/types.js";
 
 /**
- * The runtime dependencies the descriptor factories need, threaded from index.ts
+ * The runtime dependencies the service factories need, threaded from index.ts
  * where the repos/adapters exist (the registry itself is repo-free). Each field
  * mirrors exactly what the pre-cutover `new XAdapter(...)` construction passed.
  */
@@ -74,7 +65,7 @@ export interface BuiltinConnectionDeps {
   db: DrizzleDb;
   /** Rome's own Slack app: its Web API client, Rome Cloud, and how to drain a
    *  workspace's relay mailbox. Absent, the kind is not offered. */
-  slackApp?: SlackAppDescriptorDeps;
+  slackApp?: SlackAppDeps;
   /** The relay side of the services that post their events to Rome. */
   postedEvents: PostedEvents;
   /** Rome Cloud's gateways, which pass on what the providers announce. */
@@ -82,7 +73,7 @@ export interface BuiltinConnectionDeps {
 }
 
 /**
- * Register every built-in connection descriptor on the registry. Boot-time only
+ * Register every built-in connection service on the registry. Boot-time only
  * (before `registry.load()`). The factories that need runtime deps get them from
  * `deps` (threaded from index.ts) — the registry stays repo-free.
  */
@@ -90,8 +81,8 @@ export function registerBuiltinConnections(
   registry: ConnectionRegistry,
   deps: BuiltinConnectionDeps,
 ): void {
-  registry.register(makeTelegramDescriptor(), { messaging: telegramMessaging() });
-  registry.register(makeDiscordDescriptor(), {
+  registry.register(telegramService(), { messaging: telegramMessaging() });
+  registry.register(discordService(), {
     // From before Rome had a Discord app of its own, which has the id now.
     savedAs: "discord",
     messaging: discordMessaging({
@@ -100,9 +91,9 @@ export function registerBuiltinConnections(
       ...(deps.discordCommandsOf ? { commandsOf: deps.discordCommandsOf } : {}),
     }),
   });
-  registry.register(makeTelegramUserDescriptor(), { messaging: telegramUserMessaging() });
+  registry.register(telegramUserService(), { messaging: telegramUserMessaging() });
   if (deps.slackApp) {
-    registry.register(makeSlackAppDescriptor(deps.slackApp), {
+    registry.register(slackAppService(deps.slackApp), {
       savedAs: SLACK_APP_KIND,
       messaging: slackAppMessaging(deps.slackApp),
     });
@@ -113,13 +104,13 @@ export function registerBuiltinConnections(
     ownerEmailResolver: deps.emailOwnerEmailResolver,
     onAdapterBuilt: deps.onEmailAdapterBuilt,
   };
-  registry.register(makeEmailDescriptor(email), { messaging: emailMessaging(email) });
+  registry.register(emailService(email), { messaging: emailMessaging(email) });
   // Messages with other agents in the Rome Cloud account (dots). Offered on
   // every instance; it does nothing until the guardian connects it.
   const agents = createRomeCloudAgentsClient();
-  registry.register(makeAgentsDescriptor(agents), { messaging: agentsMessaging(agents) });
+  registry.register(agentsService(agents), { messaging: agentsMessaging(agents) });
   const whatsapp = { syncSinkOf: deps.whatsAppSyncSinkOf };
-  registry.register(createWhatsAppDescriptor(whatsapp), { messaging: whatsappMessaging(whatsapp) });
+  registry.register(whatsappService(whatsapp), { messaging: whatsappMessaging(whatsapp) });
   // Rome Cloud-OAuth provider connection state (github/slack/
   // google/shopify; grant ledger only, no capabilities yet — Actors land in follow-ups).
   // The setup drives connect through the generic setup
@@ -133,7 +124,7 @@ export function registerBuiltinConnections(
   // reconnect route.
   for (const provider of OAUTH_PROVIDERS) {
     registry.register(
-      makeOAuthProviderDescriptor(
+      oauthService(
         provider,
         {
           beginRedirect: (opts) =>

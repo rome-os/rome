@@ -2,7 +2,7 @@ import { callerOf } from "../built-in-tool.js";
 import { newMail, newMessageOf } from "../mail-events.js";
 import type { MailReader } from "../mail-reader.js";
 import type { PostedEvents } from "../posted-events.js";
-import type { Service } from "../service-adapter.js";
+import type { Service } from "../service.js";
 import { GMAIL_ADDRESS, GMAIL_READ_SCOPE, Mailbox } from "./api.js";
 import { gmailMail } from "./events.js";
 import { gmailPull } from "./pull.js";

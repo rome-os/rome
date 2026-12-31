@@ -57,7 +57,7 @@ describe("ConnectionStore", () => {
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      registry.register(makePasteTalk().descriptor);
+      registry.register(makePasteTalk().service);
       copying(registry, copies);
       const conn = await registry.giveGrant("fake-telegram", undefined, { credential });
       copies.nextSyncError = new Error("disk full");
@@ -82,7 +82,7 @@ describe("ConnectionStore", () => {
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      registry.register(makePasteTalk().descriptor);
+      registry.register(makePasteTalk().service);
       copying(registry, copies);
       const conn = await registry.giveGrant("fake-telegram", undefined, { credential });
 
@@ -104,7 +104,7 @@ describe("ConnectionStore", () => {
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      registry.register(makePasteTalk().descriptor);
+      registry.register(makePasteTalk().service);
       copying(registry, copies);
       const conn = await registry.giveGrant("fake-telegram", undefined, { credential });
       const store = registry.getRepository();
@@ -132,7 +132,7 @@ describe("ConnectionStore", () => {
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      registry.register(makePasteTalk().descriptor);
+      registry.register(makePasteTalk().service);
       copying(registry, copies);
       const conn = await registry.giveGrant("fake-telegram", undefined, { credential });
       expect(copies.syncs).toHaveLength(1);
@@ -173,7 +173,7 @@ describe("ConnectionStore", () => {
       const first = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      first.register(makePasteTalk().descriptor);
+      first.register(makePasteTalk().service);
       copying(first, makeCopiesRecorder());
       await first.giveGrant("fake-telegram", undefined, { credential });
 
@@ -181,8 +181,8 @@ describe("ConnectionStore", () => {
         repository: new DrizzleConnectionsRepository(db.db),
       });
       // A copy whose tool never answers, as `gh` checking a token on a cut network.
-      second.register(makePasteTalk().descriptor);
-      second.register({ ...makePasteTalk().descriptor, id: "other" });
+      second.register(makePasteTalk().service);
+      second.register({ ...makePasteTalk().service, id: "other" });
       copying(second, { sync: () => new Promise<void>(() => {}), clear: async () => {} });
       await second.load();
 
@@ -201,7 +201,7 @@ describe("ConnectionStore", () => {
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      registry.register(makePasteTalk().descriptor);
+      registry.register(makePasteTalk().service);
       copying(registry, copies);
       await registry.load();
       await registry.getRepository().settled();
@@ -218,7 +218,7 @@ describe("ConnectionStore", () => {
       const first = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      first.register(makePasteTalk().descriptor);
+      first.register(makePasteTalk().service);
       copying(first, makeCopiesRecorder());
       await first.giveGrant("fake-telegram", undefined, {
         credential,
@@ -229,7 +229,7 @@ describe("ConnectionStore", () => {
       const second = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      second.register(makePasteTalk().descriptor);
+      second.register(makePasteTalk().service);
       copying(second, copies);
       await second.load();
       await second.getRepository().settled();
@@ -252,7 +252,7 @@ describe("ConnectionStore", () => {
         repository: new DrizzleConnectionsRepository(db.db),
       });
       for (const connectionKind of ["one", "two"])
-        registry.register({ ...makePasteTalk().descriptor, id: connectionKind });
+        registry.register({ ...makePasteTalk().service, id: connectionKind });
       copying(registry, copies, ["one", "two"]);
       const first = await registry.giveGrant("one", undefined, {
         credential,

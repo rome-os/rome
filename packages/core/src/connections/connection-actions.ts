@@ -20,7 +20,7 @@ import { createLogger } from "../logger.js";
 import { hostOfAddedServiceId } from "./added-service-id.js";
 import { approvedSendId } from "./approved-send.js";
 import { type Connections, NotRun, type Tool } from "./connection-layer/connections.js";
-import type { ToolResult } from "./service-adapter.js";
+import type { ToolResult } from "./service.js";
 
 const log = createLogger("connections");
 

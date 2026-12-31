@@ -4,7 +4,7 @@
 import { expect, it } from "@rstest/core";
 import { Effect } from "effect";
 import { accountCodeReadBack } from "../chats/connected-accounts/account-code-admission.js";
-import { makeSlackAppDescriptor } from "../connections/kinds/slack-app/descriptor.js";
+import { slackAppService } from "../connections/kinds/slack-app/service.js";
 import { fakeSlackCloud, fakeWorker } from "../connections/kinds/slack-app/test-fakes.js";
 import { createSlackAppWebApi } from "../connections/kinds/slack-app/web-api.js";
 import {
@@ -26,7 +26,7 @@ it.each([
     const codes = accountCodeContext(db);
     const person = await createIdentity(db).createPerson({ accounts: [] });
     const { code } = await accountCodeIssued(codes, person.id);
-    const service = makeSlackAppDescriptor({
+    const service = slackAppService({
       api: createSlackAppWebApi("https://slack.test", {
         http: fakeWorker(({ url }) =>
           url.endsWith("users.info")

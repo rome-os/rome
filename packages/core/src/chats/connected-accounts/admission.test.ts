@@ -6,7 +6,7 @@ import { cannotSignIn, uncheckedAdapter, legacyMessage } from "../../connections
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
-import type { Service } from "../../connections/service-adapter.js";
+import type { Service } from "../../connections/service.js";
 import { AdmissionTimedOut, OrderedAdmission } from "./admission.js";
 import { connectionPorts } from "./connection-ports.js";
 import type { Entry } from "../../participation/entry.js";
@@ -27,7 +27,7 @@ describe("a channel's Connection across epochs", () => {
       sends: string[];
       epoch: number;
     }> = [];
-    const descriptor: Service = {
+    const service: Service = {
       id: "discord",
       name: "discord",
       agentSummary: "A service for tests.",
@@ -59,7 +59,7 @@ describe("a channel's Connection across epochs", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
-    registry.register(descriptor, { messaging });
+    registry.register(service, { messaging });
     const connection = await registry.connect("discord");
     const admit = rs.fn(
       async (_id: string, _service: string, message: ChannelMessage) =>

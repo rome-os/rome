@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { setInstanceTokenInMemory } from "../../../instance/instance-identity.js";
 import { CredentialRejected } from "../../errors.js";
-import { NoAnswer } from "../../service-adapter.js";
+import { NoAnswer } from "../../service.js";
 import { discordAppCase } from "./test-case.js";
 import { heldAccount } from "../../test-fixtures.js";
 
@@ -28,7 +28,7 @@ afterEach(() => {
 
 const call = (args: Record<string, unknown>) => {
   const { credential } = discordAppCase.account("first");
-  return discordAppCase.descriptor().open!(heldAccount(credential)).callTool("call", args);
+  return discordAppCase.service().open!(heldAccount(credential)).callTool("call", args);
 };
 const MESSAGES = "/channels/444444444444444444/messages";
 

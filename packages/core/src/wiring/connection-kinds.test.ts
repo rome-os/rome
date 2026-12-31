@@ -1,4 +1,4 @@
-import type { Service } from "../connections/service-adapter.js";
+import type { Service } from "../connections/service.js";
 import type { MessagingAdapter } from "../connections/messaging/adapter.js";
 import { Effect } from "effect";
 import { CredentialRejected } from "../connections/errors.js";
@@ -12,10 +12,10 @@ import { setInstanceTokenInMemory } from "../instance/instance-identity.js";
 import { accountLinkOf } from "../chats/connected-accounts/account-links.js";
 import { agentOfKindIn } from "../concierge/on-connection.js";
 import { BUILTIN_ACCOUNT_LINKS } from "../test/db.js";
-import { feishu, type FeishuDescriptorDeps } from "../connections/kinds/feishu/index.js";
-import { linkedin, type LinkedInDescriptorDeps } from "../connections/kinds/linkedin/index.js";
+import { feishu, type FeishuDeps } from "../connections/kinds/feishu/index.js";
+import { linkedin, type LinkedInDeps } from "../connections/kinds/linkedin/index.js";
 import { discordApp } from "../connections/kinds/discord-app/index.js";
-import { line, type LineDescriptorDeps } from "../connections/kinds/line/index.js";
+import { line, type LineDeps } from "../connections/kinds/line/index.js";
 import { DEVICE_INTROS } from "../device-abilities/intros.js";
 import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 import { SetupSession } from "../connections/setup/session.js";
@@ -61,8 +61,8 @@ function registerEveryKind(registry: ConnectionRegistry): void {
     },
   } as unknown as BuiltinConnectionDeps);
   const mounted = [
-    feishu({ listAgents: () => [] } as unknown as FeishuDescriptorDeps),
-    linkedin({} as unknown as LinkedInDescriptorDeps),
+    feishu({ listAgents: () => [] } as unknown as FeishuDeps),
+    linkedin({} as unknown as LinkedInDeps),
     discordApp({} as unknown as Parameters<typeof discordApp>[0]),
   ];
   for (const kind of mounted) {
@@ -137,7 +137,7 @@ describe("kinds Rome Cloud connects", () => {
 
 // Which kinds only the dashboard finishes is core's answer, so the iOS app
 // sends the guardian there without starting a setup it cannot finish. LINE,
-// registered only behind its gate, is checked in its own descriptor's test.
+// registered only behind its gate, is checked in its own service's test.
 describe("kinds finished on the web", () => {
   it("are the ones whose setup only the dashboard shows", () => {
     const registered = everyKind();

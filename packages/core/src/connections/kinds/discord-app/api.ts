@@ -14,7 +14,7 @@ import { z } from "zod";
 import { callerOf, defineTool, toolData, toolError } from "../../built-in-tool.js";
 import { CredentialRejected } from "../../errors.js";
 import { httpCallSchema } from "../../http-call.js";
-import { followNothing, type Service } from "../../service-adapter.js";
+import { followNothing, type Service } from "../../service.js";
 import type { DiscordAppCloud } from "./worker.js";
 
 const queryValue = z.union([z.string(), z.number(), z.boolean()]);

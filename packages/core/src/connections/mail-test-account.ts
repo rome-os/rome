@@ -7,8 +7,8 @@ import { createTestDb } from "../test/db.js";
 import { withForwardedApprovalId } from "./approved-send.js";
 import { ConnectionActions } from "./connection-actions.js";
 import { type ConnectionsDeps, RomeConnections } from "./connection-layer/connections.js";
-import { oauthKindOf } from "./oauth/descriptor.js";
-import { oauthDescriptor } from "./oauth/test-descriptor.js";
+import { oauthKindOf } from "./oauth/service.js";
+import { oauthTestService } from "./oauth/test-service.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { heldConnections } from "./held-connections.js";
@@ -22,7 +22,7 @@ export async function mailAccount(
   const registry = new ConnectionRegistry({
     repository: new DrizzleConnectionsRepository(test.db),
   });
-  registry.register(oauthDescriptor(kind), {
+  registry.register(oauthTestService(kind), {
     savedAs: kind,
     mailReader: oauthKindOf(kind).mailReader,
   });

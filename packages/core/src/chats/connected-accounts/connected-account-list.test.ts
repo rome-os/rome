@@ -1,4 +1,4 @@
-import type { Service } from "../../connections/service-adapter.js";
+import type { Service } from "../../connections/service.js";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId, InboundEvent } from "@rome-os/app-runtime";
@@ -56,7 +56,7 @@ function talkKind(
   activity: MessagingFeatures["working"] | null = null,
   directory: MessagingFeatures["chats"] | null = null,
 ): {
-  descriptor: Service;
+  service: Service;
   messaging: MessagingAdapter;
   epochs: Array<{ deliver?: (m: connections.Message) => void }>;
 } {
@@ -86,7 +86,7 @@ function talkKind(
         };
       },
     }),
-    descriptor: {
+    service: {
       id: service,
       name: service,
       agentSummary: "A service for tests.",
@@ -101,7 +101,7 @@ describe("channelList", () => {
   afterEach(() => testDb?.close());
 
   function setup(
-    kinds: Array<{ descriptor: Service; messaging?: MessagingAdapter }>,
+    kinds: Array<{ service: Service; messaging?: MessagingAdapter }>,
     admit = async (_id: string, _service: string, inbound: ChannelMessage) =>
       inbound.senderId === "guardian",
     admission?: { admissionTimeoutMs?: number },
@@ -111,7 +111,7 @@ describe("channelList", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
-    for (const kind of kinds) registry.register(kind.descriptor, kind);
+    for (const kind of kinds) registry.register(kind.service, kind);
     const channels = channelList({
       db: testDb.db,
       whatsAppAccounts: noAccounts,
@@ -138,7 +138,7 @@ describe("channelList", () => {
       talkKind("whatsapp"),
       talkKind("linkedin", { receives: false }),
       talkKind("telegram"),
-      { descriptor: actOnly },
+      { service: actOnly },
     ]);
 
     expect(channels.map((channel) => channel.name)).toEqual(["whatsapp", "linkedin", "telegram"]);
@@ -525,7 +525,7 @@ describe("joinLaterChannel", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
-    registry.register(service.descriptor, service);
+    registry.register(service.service, service);
     const first = await registry.connect("telegram");
     const channelOf = (connection: Pick<Connection, "id" | "connectionKind">) =>
       connection.id === first.id ? "telegram" : `later-${connection.id}`;
@@ -579,7 +579,7 @@ describe.each(["whatsapp", "linkedin"])("the stored history of %s", (kind) => {
     const { db } = testDb;
     registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
     const talked = talkKind(kind, { receives: false });
-    registry.register(talked.descriptor, talked);
+    registry.register(talked.service, talked);
     for (const account of ["first", "second"]) {
       // All in one second and one chat, so only the message ids tell them apart.
       const at = new Date(1_000_000);

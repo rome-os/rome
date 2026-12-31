@@ -1,12 +1,12 @@
 // The generic grant-setup routes, black-box through Hono.
 //
 // Seams under test: the four HTTP routes over a real ConnectionRegistry (drizzle
-// ledger) + a real SetupManager, driving a fixture descriptor whose `bot`
+// ledger) + a real SetupManager, driving a fixture service whose `bot`
 // grant carries a setup. We prove: start-or-re-attach, poll, input drives the
 // terminal grant (a connection is minted and its credential imported),
 // cancel, idempotent late delivery, and the same-origin guard.
 
-import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
+import { oauthTestService } from "../../connections/oauth/test-service.js";
 import { runWithSessionActor } from "../../access/session-actor.js";
 import { resetFeatureGates, setGateOverride } from "@rome-os/libs/feature-flags";
 import { KIND_GATES } from "../kinds-on-trial.js";
@@ -22,11 +22,11 @@ import { DrizzleConnectionsRepository } from "../../connections/repository-db.js
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { makePasteTalk, signsIn } from "../../connections/test-fixtures.js";
 import {
-  createFeishuDescriptor,
+  feishuService,
   type FeishuPendingMaterial,
   type FeishuSetupDeps,
-} from "../../connections/kinds/feishu/descriptor.js";
-import { makeOAuthProviderDescriptor } from "../../connections/oauth/descriptor.js";
+} from "../../connections/kinds/feishu/service.js";
+import { oauthService } from "../../connections/oauth/service.js";
 import { SHOPIFY_INSTALL_URL } from "../../connections/oauth/oauth-providers.js";
 import type { Credential, Account } from "../../connections/types.js";
 import { createTestDb } from "../../test/db.js";
@@ -73,8 +73,8 @@ function harness() {
   openDbs.push(close);
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
   const fixture = makePasteTalk();
-  fixture.descriptor.signIn = setupFn;
-  registry.register(fixture.descriptor, fixture);
+  fixture.service.signIn = setupFn;
+  registry.register(fixture.service, fixture);
   const manager = new SetupManager({ registry, participant: ownAccountConnected() });
   const deps = {
     db,
@@ -110,7 +110,7 @@ describe("POST /connections/:id/grants/:name/setup", () => {
 
   it("starts a kind on trial by name only while its gate is on, and reconnects regardless", async () => {
     const { app, registry } = harness();
-    const line = { ...makePasteTalk().descriptor, id: "line", signIn: setupFn };
+    const line = { ...makePasteTalk().service, id: "line", signIn: setupFn };
     registry.register(line);
     try {
       expect((await start(app, "line")).res.status).toBe(404);
@@ -310,7 +310,7 @@ async function submitInput(app: Hono, cid: string, token: string): Promise<Respo
   });
 }
 
-// Cutover (#1607): the REAL Feishu descriptor's setup, end-to-end
+// Cutover (#1607): the REAL Feishu service's setup, end-to-end
 // through the generic routes — mode/domain prompt, manual credential probe or
 // the agent-ready registerApp dance (QR presented mid-step), the in-setup
 // guardian link, and the terminal grant (credential + account + guardian
@@ -340,7 +340,7 @@ describe("Feishu setup through the generic routes (#1607)", () => {
         return () => {};
       },
     };
-    return createFeishuDescriptor({
+    return feishuService({
       chatSettings: {} as never,
       listAgents: () => [],
       createChannel: () => fakeLarkChannel as never,
@@ -670,7 +670,7 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
     openDbs.push(close);
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
     registry.register(
-      makeOAuthProviderDescriptor(
+      oauthService(
         "github",
         {
           beginRedirect: fakes.beginRedirect ?? (async () => AUTHORIZE_URL),
@@ -968,7 +968,7 @@ describe("return leg of Rome's GitHub App", () => {
     openDbs.push(close);
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
     registry.register(
-      makeOAuthProviderDescriptor(
+      oauthService(
         "github_app",
         {
           beginRedirect: async () => `https://broker.example/authorize?state=${STATE}`,
@@ -1040,7 +1040,7 @@ describe("return leg of a server Rome signs in to directly", () => {
   it("hands the waiting setup the code and issuer the browser came back with", async () => {
     const { app, registry } = harness();
     let returned: Record<string, string> | undefined;
-    const kind = { ...makePasteTalk().descriptor, id: "fake-direct" };
+    const kind = { ...makePasteTalk().service, id: "fake-direct" };
     kind.signIn = (interact) =>
       Effect.gen(function* () {
         returned = yield* interact.redirect("https://auth.example.com/authorize?state=st-direct");
@@ -1078,7 +1078,7 @@ describe("POST /connections/:idOrKind/start", () => {
     };
   }
 
-  it("starts a kind's first account under the grant its descriptor names", async () => {
+  it("starts a kind's first account under the grant its service names", async () => {
     const { app } = harness();
     const { res, json } = await startAt(app, "fake-telegram");
     expect(res.status).toBe(200);
@@ -1148,7 +1148,7 @@ describe("POST /connections/:idOrKind/start", () => {
     it("sends Shopify to its install page, which asks for the store", async () => {
       process.env.PANTHEON_BASE_ORIGIN = "https://cloud.example";
       const { app, registry } = harness();
-      registry.register(oauthDescriptor("shopify"));
+      registry.register(oauthTestService("shopify"));
       const { res, json } = await startAt(app, "shopify");
       expect(res.status).toBe(200);
       expect(json.state).toEqual({ status: "awaiting-redirect", url: SHOPIFY_INSTALL_URL });
@@ -1163,7 +1163,7 @@ describe("POST /connections/:idOrKind/start", () => {
 
     it("starts GitHub through the setup, which a client follows by its cid", async () => {
       const { app, registry } = harness();
-      registry.register(makeOAuthProviderDescriptor("github", brokered, NO_POSTED_EVENTS));
+      registry.register(oauthService("github", brokered, NO_POSTED_EVENTS));
       const { res, json } = await startAt(app, "github");
       expect(res.status).toBe(200);
       expect(json.cid).toBeTruthy();
@@ -1181,7 +1181,7 @@ describe("POST /connections/:idOrKind/start", () => {
       delete process.env.PANTHEON_BASE_ORIGIN;
       delete process.env.PANTHEON_DOMAIN;
       const { app, registry } = harness();
-      registry.register(oauthDescriptor("shopify"));
+      registry.register(oauthTestService("shopify"));
       const { res, json } = await startAt(app, "shopify");
       expect(res.status).toBe(409);
       expect(json.error).toMatch(/Rome Cloud/);

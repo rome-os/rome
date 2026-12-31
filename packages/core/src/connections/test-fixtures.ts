@@ -1,7 +1,7 @@
 // Shared test fixtures. No Rstest imports here so all three
 // test agents (registry, ledger, rehydration) can import from this one file.
 //
-// Fake descriptors mirror the canonical connection kinds. Each holds one grant:
+// Fake services mirror the canonical connection kinds. Each holds one grant:
 //   pasteTalk       — telegram-like: one pasted grant → Talker
 //   botAll          — discord-like: one pasted grant → talker+actor
 //   renewableAct    — github-like: one renewable grant → Actor (N renewals, then fix)
@@ -10,11 +10,11 @@
 
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import type { Attachment, ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
-import type { Service } from "./service-adapter.js";
+import type { Service } from "./service.js";
 import type * as connections from "./messaging/message.js";
 import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } from "./errors.js";
 import { Deferred, Effect, type Scope } from "effect";
-import { followNothing, type ServiceClient } from "./service-adapter.js";
+import { followNothing, type ServiceClient } from "./service.js";
 import { actOf } from "./actor/act.js";
 import { type CredentialCopies, keepCopies } from "./credential-copies.js";
 import type { ConnectionRegistry } from "./registry.js";
@@ -491,13 +491,13 @@ export function legacyMessage(
   };
 }
 
-// Descriptor: pasteTalk (telegram-like)
+// Service: pasteTalk (telegram-like)
 //
 // One pasted grant "bot" → Talker.
 
 export interface PasteTalkFixture {
-  descriptor: Service;
-  /** Registered with the descriptor. */
+  service: Service;
+  /** Registered with the service. */
   messaging: MessagingAdapter;
   talkerFactory: FakeTalkerFactory;
   /** A valid credential for the "bot" grant. */
@@ -512,7 +512,7 @@ export function makePasteTalk(
 ): PasteTalkFixture {
   const talkerFactory = makeFakeTalkerFactory(opts);
 
-  const descriptor: Service = {
+  const service: Service = {
     id: "fake-telegram",
     name: "fake-telegram",
     agentSummary: "A service for tests.",
@@ -530,7 +530,7 @@ export function makePasteTalk(
     expiresAt: "never",
   });
 
-  return { descriptor, messaging, talkerFactory, validCredential };
+  return { service, messaging, talkerFactory, validCredential };
 }
 
 /** For a service that a test only gives grants of. */
@@ -551,13 +551,13 @@ export const fakeService = (
   open: ({ credential }) => actors.build(credential),
 });
 
-// Descriptor: botAll (discord-like)
+// Service: botAll (discord-like)
 //
 // One pasted grant "bot" → talker + actor.
 
 export interface BotAllFixture {
-  descriptor: Service;
-  /** Registered with the descriptor. */
+  service: Service;
+  /** Registered with the service. */
   messaging: MessagingAdapter;
   talkerFactory: FakeTalkerFactory;
   actorFactory: FakeActorFactory;
@@ -572,7 +572,7 @@ export function makeBotAll(): BotAllFixture {
 
   const botScheme = cannotSignIn;
 
-  const descriptor: Service = {
+  const service: Service = {
     id: "fake-discord",
     name: "fake-discord",
     agentSummary: "A service for tests.",
@@ -590,16 +590,16 @@ export function makeBotAll(): BotAllFixture {
     createClient: ({ credential: cred }) => talkerFactory.build(cred),
   });
 
-  return { descriptor, messaging, talkerFactory, actorFactory, botScheme, botCredential };
+  return { service, messaging, talkerFactory, actorFactory, botScheme, botCredential };
 }
 
-// Descriptor: renewableAct (github-like)
+// Service: renewableAct (github-like)
 //
 // One grant "user" whose scheme renews N times, then is refused.
 // Used to test: renew-once-then-degrade, and re-authorize after degrade.
 
 export interface RenewableActFixture {
-  descriptor: Service;
+  service: Service;
   actorFactory: FakeActorFactory;
   userScheme: FakeRenewableScheme;
   /** Valid credential for the "user" grant. */
@@ -612,7 +612,7 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
     successCount: opts?.successCount ?? 1,
   });
 
-  const descriptor: Service = {
+  const service: Service = {
     id: "fake-github",
     name: "fake-github",
     agentSummary: "A service for tests.",
@@ -625,10 +625,10 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
     expiresAt: "never",
   });
 
-  return { descriptor, actorFactory, userScheme, userCredential };
+  return { service, actorFactory, userScheme, userCredential };
 }
 
-/** Has `descriptor` give access without a sign-in, as to an account of Rome's own, or with
+/** Has `service` give access without a sign-in, as to an account of Rome's own, or with
  *  one. */
 export function signsIn(service: Service, does: boolean): void {
   const ask = service.signIn;
@@ -640,7 +640,7 @@ export function signsIn(service: Service, does: boolean): void {
   Object.assign(service, { signIn });
 }
 
-// Descriptor: copiedGrant (github-like OAuth provider)
+// Service: copiedGrant (github-like OAuth provider)
 //
 // One renewable grant "user" and NO capabilities, plus recording copies of its
 // credential, which `copying` keeps in step.
@@ -681,7 +681,7 @@ export const copying = (
 ) => keepCopies(registry, registry.getRepository(), new Set(kinds), copies);
 
 export interface CopiedGrantFixture {
-  descriptor: Service;
+  service: Service;
   copies: CopiesRecorder;
   userScheme: FakeRenewableScheme;
   /** Valid credential for the "user" grant. */
@@ -694,7 +694,7 @@ export function makeCopiedGrant(opts?: { successCount?: number }): CopiedGrantFi
     successCount: opts?.successCount ?? 0,
   });
 
-  const descriptor: Service = {
+  const service: Service = {
     id: "fake-oauth-provider",
     name: "fake-oauth-provider",
     agentSummary: "A service for tests.",
@@ -708,7 +708,7 @@ export function makeCopiedGrant(opts?: { successCount?: number }): CopiedGrantFi
     expiresAt: "never",
   });
 
-  return { descriptor, copies, userScheme, userCredential };
+  return { service, copies, userScheme, userCredential };
 }
 
 // Re-exports used by test files

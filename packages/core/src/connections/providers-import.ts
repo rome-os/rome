@@ -7,9 +7,9 @@ import { Effect } from "effect";
 import { createLogger } from "../logger.js";
 import { accountNotNamed } from "./errors.js";
 import { accountOf, personIn, type SignedIn } from "./oauth/oauth-kind.js";
-import { OAUTH_PROVIDER_DESCRIPTORS, type OAuthProvider } from "./oauth/oauth-providers.js";
+import { OAUTH_PROVIDER_INFO, type OAuthProvider } from "./oauth/oauth-providers.js";
 import { normalizeScopes, type OAuthTokenBundle } from "./oauth/oauth-token-bundle.js";
-import { oauthKindOf } from "./oauth/descriptor.js";
+import { oauthKindOf } from "./oauth/service.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { Access, Credential, SecretRecord } from "./types.js";
 
@@ -63,7 +63,7 @@ export async function accessFromBundle(
 ): Promise<Access | null> {
   const credential = credentialFromBundle(bundle);
   if (!credential) return null;
-  const { label } = OAUTH_PROVIDER_DESCRIPTORS[provider];
+  const { label } = OAUTH_PROVIDER_INFO[provider];
   const signedIn: SignedIn = { credential, person: personIn(person), answer: bundle.raw, held };
   const access = await Effect.runPromise(
     oauthKindOf(provider).accessOf?.(signedIn) ??
@@ -84,7 +84,7 @@ export async function accessFromBundle(
  * grants nothing and leaves the connection as it is.
  *
  * A no-op (returns `false`) when the bundle has no usable token, or when the
- * registry doesn't declare the provider's descriptor (a test wiring a subset of
+ * registry doesn't declare the provider's service (a test wiring a subset of
  * connection kinds). Returns `true` when a credential was granted.
  *
  * `person` is the redeem side's non-secret identity as a RAW JSON object.

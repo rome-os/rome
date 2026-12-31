@@ -13,10 +13,10 @@ import {
   DISCORD_SIGNATURE_HEADER,
 } from "../connections/kinds/discord-app/adapter.js";
 import {
-  createDiscordAppDescriptor,
+  discordAppService,
   discordAppMessaging,
   DISCORD_APP_KIND,
-} from "../connections/kinds/discord-app/descriptor.js";
+} from "../connections/kinds/discord-app/service.js";
 import type { DiscordAppCloud } from "../connections/kinds/discord-app/worker.js";
 import { kindReceiver } from "../connections/mailbox.js";
 import { ConnectionRegistry } from "../connections/registry.js";
@@ -41,7 +41,7 @@ async function rome() {
     repository: new DrizzleConnectionsRepository(testDb.db),
   });
   registry.register(
-    createDiscordAppDescriptor({
+    discordAppService({
       cloud: {
         bindings: () => Effect.succeed({ servers: [], users: [] }),
         servers: () => Effect.succeed([]),

@@ -1,7 +1,7 @@
 // Where a service client's Effects meet callers outside Effect.
 
 import type { Effect } from "effect";
-import type { ServiceClient } from "../service-adapter.js";
+import type { ServiceClient } from "../service.js";
 import type { Act } from "../types.js";
 import { settled } from "./messaging-client.js";
 

@@ -12,10 +12,10 @@ import { platformOf } from "@rome/api-types/platform";
 import { memberContext } from "../access/application/members.js";
 import { connectionPorts } from "../chats/connected-accounts/connection-ports.js";
 import {
-  makeSlackAppDescriptor,
+  slackAppService,
   slackAppMessaging,
   SLACK_APP_KIND,
-} from "../connections/kinds/slack-app/descriptor.js";
+} from "../connections/kinds/slack-app/service.js";
 import {
   depositSignature,
   SLACK_DEPOSIT_HEADER,
@@ -94,7 +94,7 @@ describe("an account nobody holds, through the Slack app connection", () => {
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
     registry.register(
-      makeSlackAppDescriptor({
+      slackAppService({
         readBack: async () => {},
         api: {
           readGates: slackReadGates,

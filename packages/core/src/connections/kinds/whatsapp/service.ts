@@ -31,7 +31,7 @@
 
 import { Deferred, Effect, FiberHandle } from "effect";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
-import type { Service } from "../../service-adapter.js";
+import type { Service } from "../../service.js";
 import type { Account, ChatId } from "../../types.js";
 import { createLogger } from "../../../logger.js";
 import {
@@ -57,9 +57,9 @@ const LABEL = "WhatsApp";
 
 /** Runtime deps the WhatsApp adapter needs that `kit` cannot supply: the
  *  address-book store mirror. Threaded in at
- *  registration time from index.ts, where the repos exist — the descriptor is
+ *  registration time from index.ts, where the repos exist — the service is
  *  otherwise pure. */
-export interface WhatsAppDescriptorDeps {
+export interface WhatsAppDeps {
   /** The mirror (waContacts/waChats/history) of the account `accountId`, fed
    *  every Baileys sync event. `WhatsAppMirror` is the production sink. */
   syncSinkOf: (accountId: string) => WhatsAppSyncSink;
@@ -127,7 +127,7 @@ async function defaultQrDataUrl(content: string): Promise<string> {
  * moment the grant lands.
  */
 const pairDevice = Effect.fn("WhatsApp.pair")(function* (
-  deps: WhatsAppDescriptorDeps,
+  deps: WhatsAppDeps,
   show: (view: SetupView) => void,
 ) {
   const makeQrDataUrl = deps.makeQrDataUrl ?? defaultQrDataUrl;
@@ -163,7 +163,7 @@ const pairDevice = Effect.fn("WhatsApp.pair")(function* (
  * write from the returned grant; cancel/abandon ends the socket and writes
  * nothing.
  */
-export function makeWhatsAppSetup(deps: WhatsAppDescriptorDeps): SetupFn {
+export function makeWhatsAppSetup(deps: WhatsAppDeps): SetupFn {
   return Effect.fnUntraced(function* (person) {
     person.show(whatsappPreparingView());
     const { selfJid, material } = yield* person.step(
@@ -209,10 +209,10 @@ function faultOf(error: WhatsAppLinkError): CredentialRejected | Disconnected {
 }
 
 /**
- * Build the WhatsApp descriptor. `deps` carries the store sink + guardian-map
+ * Build the WhatsApp service. `deps` carries the store sink + guardian-map
  * callback (kit has no store access), threaded from index.ts at registration.
  */
-export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Service {
+export function whatsappService(deps: WhatsAppDeps): Service {
   return {
     id: "whatsapp",
     name: LABEL,
@@ -228,7 +228,7 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Service 
 }
 
 /** WhatsApp's messaging, on the person's own account. */
-export function whatsappMessaging(deps: WhatsAppDescriptorDeps): MessagingAdapter {
+export function whatsappMessaging(deps: WhatsAppDeps): MessagingAdapter {
   return messagingAdapter({
     whose: "person",
     // Today's behaviour, stated: chats wake on every message the platform

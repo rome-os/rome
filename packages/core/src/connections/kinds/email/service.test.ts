@@ -1,7 +1,7 @@
-// The Email descriptor. Email is push-driven (no live transport
+// The Email service. Email is push-driven (no live transport
 // loop), so its fault mapping is exercised through the out-of-band signal
-// documented in descriptor.ts:
-//   1. descriptor shape — one grant, a talker needing it.
+// documented in service.ts:
+//   1. service shape — one grant, a talker needing it.
 //   2. registry-level: import unlocks talk; send()/ingestInbound() round-trip
 //      through the wrapped EmailAdapter.
 //   3. fault mapping: ingestInbound's bad_signature verdict is no fault; adapter.start() rejecting (Rome Cloud outage) →
@@ -34,11 +34,11 @@ import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import type { ChatId } from "../../types.js";
 import {
-  makeEmailDescriptor,
+  emailService,
   emailMessaging,
-  type EmailDescriptorDeps,
+  type EmailDeps,
   type EmailInboxMaterial,
-} from "./descriptor.js";
+} from "./service.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
 import { hearAll } from "../../../test/fake-connections.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
@@ -138,10 +138,7 @@ function makeSettingsRepo(
   } as SettingsRepository & { store: Record<string, unknown> };
 }
 
-function makeDeps(
-  provider: MailProvider,
-  overrides: Partial<EmailDescriptorDeps> = {},
-): EmailDescriptorDeps {
+function makeDeps(provider: MailProvider, overrides: Partial<EmailDeps> = {}): EmailDeps {
   return {
     provider,
     settingsRepo: makeSettingsRepo(),
@@ -161,9 +158,9 @@ const validCred = (material: Partial<EmailInboxMaterial> = {}) => ({
   expiresAt: "never" as const,
 });
 
-describe("email descriptor shape", () => {
+describe("email service shape", () => {
   it("renew() always refuses", async () => {
-    const desc = makeEmailDescriptor(makeDeps(makeProvider()));
+    const desc = emailService(makeDeps(makeProvider()));
     await expect(Effect.runPromise(desc.renew(heldAccount(validCred())))).rejects.toBeInstanceOf(
       CredentialRejected,
     );
@@ -175,7 +172,7 @@ describe("email descriptor shape", () => {
 function buildTalker(
   provider: MailProvider,
   material: Partial<EmailInboxMaterial> = {},
-  depsOverride: Partial<EmailDescriptorDeps> = {},
+  depsOverride: Partial<EmailDeps> = {},
 ): {
   talker: DrivenTalker;
   faults: ReceiveFault[];
@@ -419,10 +416,10 @@ describe("email inbound delivery", () => {
   });
 });
 
-describe("email descriptor over a real ConnectionRegistry", () => {
+describe("email service over a real ConnectionRegistry", () => {
   it("reports needs-auth for talk before the inbox grant is imported", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(makeEmailDescriptor(makeDeps(makeProvider())), {
+    registry.register(emailService(makeDeps(makeProvider())), {
       messaging: emailMessaging(makeDeps(makeProvider())),
     });
     const conn = await registry.connect("email");
@@ -433,7 +430,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
   it("unlocks talk once the inbox grant is imported and delivers inbound", async () => {
     const provider = makeProvider();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(makeEmailDescriptor(makeDeps(provider)), {
+    registry.register(emailService(makeDeps(provider)), {
       messaging: emailMessaging(makeDeps(provider)),
     });
     const conn = await registry.connect("email");
@@ -459,7 +456,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
   it("keeps the inbox grant and the connection after a deposit whose signature does not verify", async () => {
     const provider = makeProvider();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(makeEmailDescriptor(makeDeps(provider)), {
+    registry.register(emailService(makeDeps(provider)), {
       messaging: emailMessaging(makeDeps(provider)),
     });
     const conn = await registry.connect("email");
@@ -493,7 +490,7 @@ describeMessagingAdapter("email", () => {
     }),
   };
   return {
-    descriptor: makeEmailDescriptor(makeDeps(provider)),
+    service: emailService(makeDeps(provider)),
     messaging: emailMessaging(makeDeps(provider)),
     credential: validCred(),
     account: { id: ADDRESS, name: ADDRESS, handle: ADDRESS, email: ADDRESS },

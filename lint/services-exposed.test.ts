@@ -17,7 +17,7 @@ function write(path: string, text: string): void {
 
 it("refuses a line that takes a service whole, by its value or by its type", () => {
   write("chats/a.ts", "\nconst label = registry.wholeService(kind)?.revoke;");
-  write("core/b.ts", "import {\n  type Service,\n} from '../connections/service-adapter.js';");
+  write("core/b.ts", "import {\n  type Service,\n} from '../connections/service.js';");
   expect(checkServicesExposed(root)).toEqual([
     expect.stringMatching(/^chats\/a\.ts:2 takes a service whole/),
     expect.stringMatching(/^core\/b\.ts:1 takes a service whole/),

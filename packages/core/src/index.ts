@@ -553,8 +553,8 @@ import {
   isCoreMainAgentId,
   parseLegacyArtifactBindings,
 } from "./apps/artifact-id.js";
-import { AGENTS_KIND, ownAccountAgentOf } from "./connections/kinds/agents/descriptor.js";
-import { autoConnectEmail } from "./connections/kinds/email/descriptor.js";
+import { AGENTS_KIND, ownAccountAgentOf } from "./connections/kinds/agents/service.js";
+import { autoConnectEmail } from "./connections/kinds/email/service.js";
 import { registerBuiltinConnections } from "./wiring/connection-kinds.js";
 import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
@@ -598,7 +598,7 @@ import {
 import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
 import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
-import { SLACK_APP_KIND, slackAppTeamOf } from "./connections/kinds/slack-app/descriptor.js";
+import { SLACK_APP_KIND, slackAppTeamOf } from "./connections/kinds/slack-app/service.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
 import { PostedEvents } from "./connections/posted-events.js";
 import { accountHolder, headerOf, kindReceiver, SetupHolds } from "./connections/mailbox.js";
@@ -680,7 +680,7 @@ async function main() {
     agentOfKind: (kind: string) => agentOfKindIn(connectionRegistry)(kind),
   };
   // The connection kind a channel name belongs to. Whatever is keyed by connection kind, such
-  // as a descriptor or a channel policy, reads it.
+  // as its service or a channel policy, reads it.
   const connectionKindOfChannel = (name: string) => channelRecords.connectionKindOf(name);
   // The platform a channel's accounts live on, for a row that still names a
   // channel.
@@ -840,7 +840,7 @@ async function main() {
     log.warn("Ended runs a stopped Rome process left running", interrupted);
   }
 
-  // Connection registry (use side). Descriptors are registered here at boot, but
+  // Connection registry (use side). Services are registered here at boot, but
   // the load()/import that hydrate + rebuild live connections run LATER — after
   // the message hook exists, so the first chat unlock can attach its subscription.
   // Each Connection of a connection kind with a Talk backs one channel, recorded and
@@ -1058,15 +1058,15 @@ async function main() {
   });
   const agentNameResolver = createAgentNames(listedAgents);
   // Grant setups: in-memory session store keyed by connection,
-  // sharing the registry (descriptor lookup + terminal write). A connect signed
+  // sharing the registry (service lookup + terminal write). A connect signed
   // in as the guardian's own account gives it to the guardian. Drives the generic setup
-  // routes; created here so descriptors registered later expose their setup.
+  // routes; created here so services registered later expose their setup.
   const setupManager = new SetupManager({
     registry: connectionRegistry,
     participant: ownAccountConnected(),
     addedServices,
   });
-  // Descriptors are registered LATER (before registry.load(), just above the
+  // Services are registered LATER (before registry.load(), just above the
   // Talk runtime) so their factories can be threaded the runtime
   // deps (agentLoader, mail provider, emailAdapterRef, …) that don't exist yet
   // here. All that matters is registration precedes load()/import.
@@ -2217,7 +2217,7 @@ async function main() {
     resolveTurn: (params) => concierge.resolveTurn(params),
     beforeTurn: ({ threadId }) => concierge.followDefault(threadId),
     agentRunner,
-    // `channels` is built once every descriptor is registered, further down;
+    // `channels` is built once every service is registered, further down;
     // no backend turn runs before boot completes.
     channel: (name) => channels.find((channel) => channel.name === name) ?? null,
     resolveWorkingDir: resolveContinuationWorkingDir,
@@ -2999,7 +2999,7 @@ async function main() {
   // is a kind of connection and exposes its provider-neutral Talk capability
   // to the channel ports. Webchat is Rome's own channel, built above.
   //
-  // Register every built-in descriptor now (before load()/import), threading the
+  // Register every built-in service now (before load()/import), threading the
   // runtime deps the factories need from here where the repos/adapters exist.
   const accountAgentOf = accountAgentResolver(accountAgents, agentLoader);
   // A hook names the account a message arrived on, or its channel on a host
@@ -3199,7 +3199,7 @@ async function main() {
     heard: (message) => accountProfiles.heard(message),
     accepted,
   };
-  // Built after every descriptor is registered: each connection kind with a Talk backs
+  // Built after every service is registered: each connection kind with a Talk backs
   // its channel's send and inbound ports.
   const channels = channelList({
     db,

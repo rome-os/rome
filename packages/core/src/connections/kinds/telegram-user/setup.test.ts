@@ -28,10 +28,10 @@ import { SetupSession } from "../../setup/session.js";
 import type { SetupGrant } from "../../setup/types.js";
 import type { Connection } from "../../types.js";
 import {
-  makeTelegramUserDescriptor,
+  telegramUserService,
   makeTelegramUserSetup,
   telegramUserMaterialFromSettings,
-} from "./descriptor.js";
+} from "./service.js";
 
 const ACCOUNT: TelegramUserSettings = {
   apiId: 12345,
@@ -254,9 +254,9 @@ describe("makeTelegramUserSetup", () => {
 // must be reported as the grant's active setup through the SetupManager.
 describe("Telegram-user setup discovery", () => {
   function makeRegistry(): SetupRegistry {
-    const descriptor = makeTelegramUserDescriptor({ openLogin: makeLoginFake().open });
+    const service = telegramUserService({ openLogin: makeLoginFake().open });
     return {
-      wholeService: (connectionKind) => (connectionKind === "telegram_user" ? descriptor : null),
+      wholeService: (connectionKind) => (connectionKind === "telegram_user" ? service : null),
       messagingOf: () => null,
       // Never reached in this test: the login parks at the code prompt and never
       // grants. Present only to satisfy SetupRegistry.

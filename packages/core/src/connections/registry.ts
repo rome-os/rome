@@ -10,7 +10,7 @@ import { type RenewalOutcome, renewal } from "./actor/renewal.js";
 import { actOf } from "./actor/act.js";
 import { type MailReader, pullFrom } from "./mail-reader.js";
 import type { Pull } from "./pull.js";
-import type { Service, ServiceClient, ServiceTool } from "./service-adapter.js";
+import type { Service, ServiceClient, ServiceTool } from "./service.js";
 import { receiveOn, type Settled, settled } from "./actor/messaging-client.js";
 import { promised } from "./promised.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";

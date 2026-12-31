@@ -16,15 +16,11 @@ import { outlookKind } from "../outlook/kind.js";
 import { shopifyKind } from "../shopify/kind.js";
 import type { SetupFn, SignIn } from "../setup/types.js";
 import type { OAuthKind } from "./oauth-kind.js";
-import {
-  connectCardLabel,
-  OAUTH_PROVIDER_DESCRIPTORS,
-  type OAuthProvider,
-} from "./oauth-providers.js";
+import { connectCardLabel, OAUTH_PROVIDER_INFO, type OAuthProvider } from "./oauth-providers.js";
 import { renewThroughRomeCloud } from "../schemes.js";
 import type { PostedEvents } from "../posted-events.js";
 import { promised } from "../promised.js";
-import type { Service } from "../service-adapter.js";
+import type { Service } from "../service.js";
 import type { Access, Credential } from "../types.js";
 
 /** Every provider, each written in its own folder. The credential stays in Core,
@@ -43,7 +39,7 @@ export const oauthKindOf = (provider: OAuthProvider): OAuthKind => OAUTH_KINDS[p
 
 /**
  * The db-bound halves of the Rome Cloud-OAuth setup, injected from the wire stage
- * (index.ts) so the descriptor module stays free of the DB handle.
+ * (index.ts) so the service module stays free of the DB handle.
  */
 export interface OAuthProviderSetupDeps {
   /** Mint the PKCE attempt and return the broker authorize URL the guardian is
@@ -125,14 +121,14 @@ export function makeOAuthProviderSetup(
 }
 
 /** The service of one provider. `setupDeps` lets its sign-in reach the DB, from the wiring. */
-export function makeOAuthProviderDescriptor(
+export function oauthService(
   provider: OAuthProvider,
   setupDeps: OAuthProviderSetupDeps,
   posted: PostedEvents,
   gatewayUrl?: string,
 ): Service {
   const kind = oauthKindOf(provider);
-  const { label, finishesOn } = OAUTH_PROVIDER_DESCRIPTORS[provider];
+  const { label, finishesOn } = OAUTH_PROVIDER_INFO[provider];
   const renew = renewThroughRomeCloud(setupDeps.refresh);
   return {
     id: kind.id,

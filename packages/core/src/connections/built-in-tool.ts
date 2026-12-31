@@ -1,9 +1,9 @@
-// How a service Rome builds in writes its tools (service-adapter.ts): `defineTool` keeps
+// How a service Rome builds in writes its tools (service.ts): `defineTool` keeps
 // a tool's name, arguments and code in one place.
 
 import { Effect } from "effect";
 import { z } from "zod";
-import type { ServiceClient, ServiceTool, ToolResult } from "./service-adapter.js";
+import type { ServiceClient, ServiceTool, ToolResult } from "./service.js";
 
 type Answer = ReturnType<ServiceClient["callTool"]>;
 

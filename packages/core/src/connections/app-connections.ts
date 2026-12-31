@@ -19,7 +19,7 @@ import type { GrantValue } from "./grant.js";
 import type { ToolFailure } from "./built-in-tool.js";
 import { NotRun, type RomeConnections } from "./connection-layer/connections.js";
 import type { ConnectionRegistry } from "./registry.js";
-import { NoAnswer, type ToolResult } from "./service-adapter.js";
+import { NoAnswer, type ToolResult } from "./service.js";
 import type { Connection, OperationDescriptor, ProfileDisplay } from "./types.js";
 
 const DEFAULT_PAGE_SIZE = 20;

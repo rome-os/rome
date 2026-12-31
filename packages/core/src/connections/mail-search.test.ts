@@ -5,8 +5,8 @@ import { gmailReader } from "./gmail/adapter.js";
 import { GMAIL_READ_SCOPE } from "./gmail/api.js";
 import { type MailReader, pullFrom } from "./mail-reader.js";
 import { MAIL_READ_ACTION, MAIL_SEARCH_ACTION, registerMailActions } from "./mail-search.js";
-import { oauthKindOf } from "./oauth/descriptor.js";
-import { oauthDescriptor } from "./oauth/test-descriptor.js";
+import { oauthKindOf } from "./oauth/service.js";
+import { oauthTestService } from "./oauth/test-service.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { Act } from "./types.js";
 import { heldAccount, acting } from "./test-fixtures.js";
@@ -83,7 +83,7 @@ function answer(url: URL): Response {
 beforeEach(() => {
   gmailId = crypto.randomUUID();
   gmailAct = acting(
-    oauthDescriptor("google").open!(heldAccount(credential, { connection: gmailId })),
+    oauthTestService("google").open!(heldAccount(credential, { connection: gmailId })),
   );
   broken = [];
   missing = [];

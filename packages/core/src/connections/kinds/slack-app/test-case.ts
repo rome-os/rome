@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { ServiceCase } from "../../../test/service-cases.js";
-import { makeSlackAppDescriptor } from "./descriptor.js";
+import { slackAppService } from "./service.js";
 import { fakeSlackCloud } from "./test-fakes.js";
 import { createSlackAppWebApi, SLACK_TEAM_HEADER } from "./web-api.js";
 
@@ -12,8 +12,8 @@ const workspace = (which: "first" | "second") => ({
 
 export const slackCase: ServiceCase = {
   kind: "slack_app",
-  descriptor: () =>
-    makeSlackAppDescriptor({
+  service: () =>
+    slackAppService({
       readBack: async () => {},
       api: createSlackAppWebApi("https://slack.test", { bearer: async () => "instance-token" }),
       cloud: fakeSlackCloud(

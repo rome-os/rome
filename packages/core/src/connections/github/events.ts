@@ -3,7 +3,7 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { headerOf, type MailboxDelivery } from "../mailbox.js";
-import type { EventSource, Progress, ServiceEventType } from "../service-adapter.js";
+import type { EventSource, Progress, ServiceEventType } from "../service.js";
 
 /** The header each of GitHub's deliveries names its event in. */
 export const GITHUB_EVENT_HEADER = "x-github-event";

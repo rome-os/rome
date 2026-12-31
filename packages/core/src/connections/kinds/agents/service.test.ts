@@ -16,11 +16,11 @@ import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import {
   agentsMessaging,
-  makeAgentsDescriptor,
+  agentsService,
   makeAgentsSetup,
   ownAccountAgentOf,
   toAgentInboundMessage,
-} from "./descriptor.js";
+} from "./service.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 
@@ -330,7 +330,7 @@ describe("agents channel", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(createTestDb().db),
     });
-    registry.register(makeAgentsDescriptor(client), { messaging: agentsMessaging(client) });
+    registry.register(agentsService(client), { messaging: agentsMessaging(client) });
     const conn = await registry.connect("agents");
     await registry.giveGrant(conn.connectionKind, conn.id, {
       credential: { material: HOME, expiresAt: "never" },
@@ -413,7 +413,7 @@ describeMessagingAdapter("agents", () => {
     },
   };
   return {
-    descriptor: makeAgentsDescriptor(deps),
+    service: agentsService(deps),
     messaging: agentsMessaging(deps),
     credential: { material: {}, expiresAt: "never" },
     account: ACCOUNT,

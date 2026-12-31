@@ -153,7 +153,7 @@ export interface ConnectionView
   /** @deprecated Per-grant states, which apps built before `state` read. */
   grants: Record<string, GrantState>;
   /** One entry per declared grant: the revived display, or null when the grant
-   *  has no stored profile or the descriptor exposes no projection. */
+   *  has no stored profile or the service exposes no projection. */
   display: Record<string, GrantDisplayView | null>;
   capabilities: WireCapabilities;
   connect: ConnectHint | null;
@@ -378,7 +378,7 @@ function placeholderView(
 
 /** The offerable catalog: every registered connection kind with no connection row.
  *  OAuth-brokered connection kinds only appear when the host actually offers them
- *  (env-enabled) — their descriptors register unconditionally so an existing
+ *  (env-enabled) — their services register unconditionally so an existing
  *  account's state imports regardless, but a placeholder is a connect
  *  invitation. */
 async function placeholderViews(

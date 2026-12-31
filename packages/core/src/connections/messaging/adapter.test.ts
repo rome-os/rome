@@ -79,7 +79,7 @@ describe("the shared adapter suite", () => {
     );
     expect(adapted).not.toEqual([]);
     const skipping = adapted.filter(
-      (kind) => !text(kind, "descriptor.test.ts").includes("\ndescribeMessagingAdapter("),
+      (kind) => !text(kind, "service.test.ts").includes("\ndescribeMessagingAdapter("),
     );
     expect(skipping).toEqual([]);
   });

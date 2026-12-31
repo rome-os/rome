@@ -9,7 +9,7 @@
 // therefore push the fault, then `await flush()` (a macrotask) so the renewal /
 // backoff flow settles before asserting.
 
-import type { Service } from "./service-adapter.js";
+import type { Service } from "./service.js";
 import { promised } from "./promised.js";
 import { Effect } from "effect";
 import { describe, expect, it } from "@rstest/core";
@@ -86,7 +86,7 @@ describe("registry faults", () => {
       if (unavailable) throw new Error("Cloud is offline");
       return { material: { token: "renewed" }, expiresAt: new Date(Date.now() + 3600_000) };
     });
-    registry.register(fx.descriptor);
+    registry.register(fx.service);
     const conn = await registry.connect("fake-github");
     await registry.giveGrant(conn.connectionKind, conn.id, {
       credential: {
@@ -131,7 +131,7 @@ describe("registry faults", () => {
       });
       const fx = makeBotAll();
       const refused = Effect.fail(new CredentialRejected());
-      registry.register(fx.descriptor, {
+      registry.register(fx.service, {
         messaging: fx.messaging,
         mailReader: {
           open: () => ({ address: () => refused, list: () => refused, read: () => refused }),
@@ -170,7 +170,7 @@ describe("registry faults", () => {
   it("ends a reading of the mail once its connection is disconnected", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const fx = makeBotAll();
-    registry.register(fx.descriptor, {
+    registry.register(fx.service, {
       mailReader: {
         open: () => ({
           address: () => Effect.never,
@@ -194,7 +194,7 @@ describe("registry faults", () => {
       const registry = new ConnectionRegistry({ repository: ledger });
       // successCount:1 → the first renewal succeeds, the next is refused.
       const fx = makeRenewableAct({ successCount: 1 });
-      registry.register(fx.descriptor);
+      registry.register(fx.service);
       const conn = await registry.connect("fake-github");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.userCredential() });
 
@@ -269,7 +269,7 @@ describe("registry faults", () => {
       const registry = new ConnectionRegistry({ repository: failing });
       // successCount:0 → renew always fixes → degrade attempt → write throws.
       const fx = makeRenewableAct({ successCount: 0 });
-      registry.register(fx.descriptor);
+      registry.register(fx.service);
       const conn = await registry.connect("fake-github");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.userCredential() });
 
@@ -333,7 +333,7 @@ describe("registry faults", () => {
       const failing = makeFailingLedger((grant) => grant.state === "authorized" && failImport);
       const registry = new ConnectionRegistry({ repository: failing });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor, fx);
+      registry.register(fx.service, fx);
       const conn = await registry.connect("fake-telegram");
 
       // Prior state: unauthorized, no talk handle.
@@ -371,7 +371,7 @@ describe("registry faults", () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
       const fx = makeRenewableAct({ successCount: 100 });
-      registry.register(fx.descriptor);
+      registry.register(fx.service);
       const conn = await registry.connect("fake-github");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.userCredential() });
 
@@ -405,7 +405,7 @@ describe("registry faults", () => {
         return { material: { token: `${token}+` }, expiresAt: new Date(Date.now() + 3_600_000) };
       };
       fx.userScheme.renew = renewsWith(renew);
-      registry.register(fx.descriptor);
+      registry.register(fx.service);
       const conn = await registry.connect("fake-github");
       await registry.giveGrant(conn.connectionKind, conn.id, {
         credential: {
@@ -447,7 +447,7 @@ describe("registry faults", () => {
           answers.push((answer) => (answer instanceof Error ? reject(answer) : resolve(answer)));
         });
       fx.userScheme.renew = renewsWith(renew);
-      registry.register(fx.descriptor);
+      registry.register(fx.service);
       const conn = await registry.connect("fake-github");
       await registry.giveGrant(conn.connectionKind, conn.id, {
         credential: {
@@ -488,7 +488,7 @@ describe("registry faults", () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor, fx);
+      registry.register(fx.service, fx);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
 
@@ -524,7 +524,7 @@ describe("registry faults", () => {
     async function unlocked() {
       const registry = new ConnectionRegistry({ repository: makeLedger() });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor, fx);
+      registry.register(fx.service, fx);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
       const talker = fx.talkerFactory.instances.at(-1);
@@ -594,7 +594,7 @@ describe("registry faults", () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor, fx);
+      registry.register(fx.service, fx);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
       const oldFault = fx.talkerFactory.instances[0].state.fault;
@@ -623,7 +623,7 @@ describe("registry faults", () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor, fx);
+      registry.register(fx.service, fx);
       const conn = await registry.connect("fake-telegram");
 
       // Record the global order of stop() vs build() across instances.
@@ -675,7 +675,7 @@ describe("registry faults", () => {
         backoff: { baseMs: 100, maxMs: 10_000 },
       });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor, fx);
+      registry.register(fx.service, fx);
       const conn = await registry.connect("fake-telegram");
 
       const unlocks: Connection[] = [];
@@ -741,7 +741,7 @@ describe("registry faults", () => {
         backoff: { baseMs: 100, maxMs: 10_000 },
       });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor, fx);
+      registry.register(fx.service, fx);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
 
@@ -783,14 +783,14 @@ describe("registry faults", () => {
             drained = resolve;
           }),
       });
-      const slowDescriptor = { ...slow.descriptor, id: "fake-slow" };
-      registry.register(slowDescriptor, slow);
+      const slowService = { ...slow.service, id: "fake-slow" };
+      registry.register(slowService, slow);
       const first = await registry.connect("fake-slow");
       await registry.giveGrant(first.connectionKind, first.id, {
         credential: slow.validCredential(),
       });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor, fx);
+      registry.register(fx.service, fx);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
       fx.talkerFactory.instances[0]!.state.fault?.(new Disconnected());
@@ -829,7 +829,7 @@ describe("registry faults", () => {
         t.state.flushOnStart = [flushed];
         return t;
       };
-      registry.register(fx.descriptor, fx);
+      registry.register(fx.service, fx);
       const conn = await registry.connect("fake-telegram");
 
       // Register the unlock handler BEFORE the epoch is built. When chat unlocks,
@@ -874,7 +874,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       releaseRenew = resolve;
     });
     let renewStarted = false;
-    const descriptor: Service = {
+    const service: Service = {
       id: "fake-session-svc",
       name: "fake-session-svc",
       agentSummary: "A service for tests.",
@@ -886,7 +886,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
         throw new CredentialRejected();
       }),
     };
-    registry.register(descriptor, {
+    registry.register(service, {
       messaging: uncheckedAdapter({
         features: [],
         createClient: ({ credential: cred }) => talkerFactory.build(cred),
@@ -969,7 +969,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     return { ledger: new GatedLedger(createTestDb().db), release };
   }
 
-  function makeSessionDescriptor(renew: Service["renew"]): Service {
+  function makeSessionService(renew: Service["renew"]): Service {
     return {
       id: "fake-session-svc",
       name: "fake-session-svc",
@@ -985,7 +985,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     const { ledger, release } = makeGatedLedger((grant) => grant.state === "degraded");
     const registry = new ConnectionRegistry({ repository: ledger });
     const talkerFactory = makeFakeTalkerFactory();
-    registry.register(makeSessionDescriptor(guardianOnly), {
+    registry.register(makeSessionService(guardianOnly), {
       messaging: uncheckedAdapter({
         features: [],
         createClient: ({ credential: cred }) => talkerFactory.build(cred),
@@ -1041,7 +1041,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     const registry = new ConnectionRegistry({ repository: ledger });
     const talkerFactory = makeFakeTalkerFactory();
     registry.register(
-      makeSessionDescriptor(
+      makeSessionService(
         renewsWith(async () => ({ material: { token: "tok-renewed" }, expiresAt: "never" })),
       ),
       {

@@ -7,7 +7,7 @@ import {
   getEnabledOAuthProviders,
   isEnabledOAuthProvider,
   normalizeShopifyShopDomain,
-  OAUTH_PROVIDER_DESCRIPTORS,
+  OAUTH_PROVIDER_INFO,
   SHOPIFY_INSTALL_URL,
 } from "../../connections/oauth/oauth-providers.js";
 import {
@@ -49,12 +49,12 @@ export function oauthRoutes(deps: ApiDeps): Hono {
   app.get("/oauth/providers", async (c) => {
     const unavailableReason = romeCloudUnavailableReason();
     const providers = getEnabledOAuthProviders().map((provider) => {
-      const descriptor = OAUTH_PROVIDER_DESCRIPTORS[provider];
+      const service = OAUTH_PROVIDER_INFO[provider];
 
       return {
         provider,
-        label: descriptor.label,
-        description: descriptor.description,
+        label: service.label,
+        description: service.description,
         connectUrl: unavailableReason ? null : createRomeCloudOAuthStartUrl(provider),
         available: !unavailableReason,
         unavailableReason,

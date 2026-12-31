@@ -1,5 +1,5 @@
-// The Feishu descriptor. Layers under test:
-//   1. isFeishuAuthError / descriptor shape — pure, no transport.
+// The Feishu service. Layers under test:
+//   1. isFeishuAuthError / service shape — pure, no transport.
 //   2. Talker fault mapping via a fake LarkChannel (injected through
 //      createChannel): a bad-credential connect at start → CredentialRejected,
 //      an `error` event → CredentialRejected (auth) or Disconnected (transport).
@@ -25,11 +25,11 @@ import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import type { Connection, ProfileRecord } from "../../types.js";
 import {
-  createFeishuDescriptor,
-  type FeishuDescriptorDeps,
+  feishuService,
+  type FeishuDeps,
   feishuMessaging,
   feishuRegistrationAddons,
-} from "./descriptor.js";
+} from "./service.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
 import { calling, hearAll, sendTo } from "../../../test/fake-connections.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
@@ -120,7 +120,7 @@ class FakeLarkChannel {
   }
 }
 
-function depsOf(channel: FakeLarkChannel): FeishuDescriptorDeps {
+function depsOf(channel: FakeLarkChannel): FeishuDeps {
   return {
     chatSettings: {
       observe: () => {},
@@ -145,7 +145,7 @@ function depsOf(channel: FakeLarkChannel): FeishuDescriptorDeps {
     createChannel: () => channel as never,
   };
 }
-const makeDescriptor = (channel: FakeLarkChannel) => createFeishuDescriptor(depsOf(channel));
+const makeService = (channel: FakeLarkChannel) => feishuService(depsOf(channel));
 const messagingOf = (channel: FakeLarkChannel) => feishuMessaging(depsOf(channel));
 
 const validCred = () => ({
@@ -177,7 +177,7 @@ describe("where the tools reach an app", () => {
     { kept: undefined, reached: "https://open.feishu.cn" },
   ])("credential $kept: $reached", ({ kept, reached }) => {
     const asked: string[] = [];
-    const service = createFeishuDescriptor({
+    const service = feishuService({
       chatSettings: {} as never,
       listAgents: () => [],
       requestAs: (to) => {
@@ -195,9 +195,9 @@ describe("where the tools reach an app", () => {
   });
 });
 
-describe("feishu descriptor shape", () => {
+describe("feishu service shape", () => {
   it("declares its tools and a talker", () => {
-    const desc = makeDescriptor(new FakeLarkChannel());
+    const desc = makeService(new FakeLarkChannel());
     const tools = desc.tools!;
     expect(desc.id).toBe("feishu");
     expect(tools.map((tool) => tool.name)).toEqual([
@@ -227,7 +227,7 @@ describe("feishu descriptor shape", () => {
   });
 
   it("describes its tools without another tool's name, which an app writes in another way", () => {
-    const tools = makeDescriptor(new FakeLarkChannel()).tools!;
+    const tools = makeService(new FakeLarkChannel()).tools!;
     const said = tools.map(({ description, inputSchema }) =>
       JSON.stringify([description, inputSchema]),
     );
@@ -243,7 +243,7 @@ describe("feishu talk lifecycle", () => {
   it("unlocks talk, connects the channel, and delivers inbound once the grant is imported", async () => {
     const channel = new FakeLarkChannel();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(makeDescriptor(channel), { messaging: messagingOf(channel) });
+    registry.register(makeService(channel), { messaging: messagingOf(channel) });
     const conn = await registry.connect("feishu");
     expect(conn.status().chat).toEqual({ state: "needs-auth" });
 
@@ -428,7 +428,7 @@ describe("feishu app-auth fault drives renew-once-then-degrade", () => {
   it("relocks talk after an auth error (a pasted grant's renew is refused)", async () => {
     const channel = new FakeLarkChannel();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(makeDescriptor(channel), { messaging: messagingOf(channel) });
+    registry.register(makeService(channel), { messaging: messagingOf(channel) });
     const conn = await registry.connect("feishu");
     await registry.giveGrant(conn.connectionKind, conn.id, { credential: validCred() });
     await flush();
@@ -458,14 +458,14 @@ describe("feishu app-auth fault drives renew-once-then-degrade", () => {
   });
 });
 
-// Silence unused import warnings for the SDK types re-exported by the descriptor.
+// Silence unused import warnings for the SDK types re-exported by the service.
 export type { CardActionEvent };
 
 describeMessagingAdapter("feishu", () => {
   const channel = new FakeLarkChannel();
   let id = 0;
   return {
-    descriptor: makeDescriptor(channel),
+    service: makeService(channel),
     messaging: messagingOf(channel),
     credential: validCred(),
     account: { id: "cli_x", name: "cli_x", handle: "cli_x" },

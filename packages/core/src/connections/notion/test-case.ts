@@ -1,12 +1,12 @@
 import type { ServiceCase } from "../../test/service-cases.js";
-import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import { oauthTestService } from "../oauth/test-service.js";
 
 // Two workspaces that share a name, each connected by another person.
 const person = (which: string) => `${which}@example.com`;
 
 export const notionCase: ServiceCase = {
   kind: "notion",
-  descriptor: () => oauthDescriptor("notion"),
+  service: () => oauthTestService("notion"),
   account: (which) => ({
     credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },
     account: {

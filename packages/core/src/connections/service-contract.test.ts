@@ -5,7 +5,7 @@
 // where Rome decides it.
 
 import { expect, it } from "@rstest/core";
-import type { Service, ServiceClient } from "./service-adapter.js";
+import type { Service, ServiceClient } from "./service.js";
 import type { SetupGrant } from "./setup/types.js";
 import type { Access, Credential } from "./types.js";
 

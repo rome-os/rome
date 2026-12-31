@@ -11,7 +11,7 @@ import {
 import { Clock, Effect } from "effect";
 import { CredentialRejected, RenewalUnavailable } from "../errors.js";
 import { guardianOnly } from "../schemes.js";
-import type { Service } from "../service-adapter.js";
+import type { Service } from "../service.js";
 import type { Credential, SecretRecord } from "../types.js";
 import { fetchUntil } from "./server.js";
 

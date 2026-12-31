@@ -14,7 +14,7 @@ type Answered = Awaited<ReturnType<typeof answers>>;
 const DIFFERENCES: readonly { says: string; from(answered: Answered): void }[] = [
   {
     // Agreed for an account whose sign-in is broken. Of a working one its client
-    // answers, and none runs here: kinds/line/descriptor.test.ts.
+    // answers, and none runs here: kinds/line/service.test.ts.
     says: "LINE's settings to check and its chat link do not show while its sign-in is broken",
     from({ kinds, connections }) {
       const line = kinds.find(({ kind }) => kind === "line")!;

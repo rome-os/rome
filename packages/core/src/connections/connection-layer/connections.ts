@@ -21,7 +21,7 @@ import {
   type ServiceEventType,
   type ServiceTool,
   type ToolResult,
-} from "../service-adapter.js";
+} from "../service.js";
 import { type EventsDeps, Following, SourceRefused, sameAccount } from "./following.js";
 import { Listening, type Standing } from "./listening.js";
 import type { StoredSubscriptions } from "./stored-subscriptions.js";

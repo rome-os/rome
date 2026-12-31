@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws";
-import { makeSlackAppSetup, SLACK_APP_KIND } from "../connections/kinds/slack-app/descriptor.js";
+import { makeSlackAppSetup, SLACK_APP_KIND } from "../connections/kinds/slack-app/service.js";
 import { SLACK_DEPOSIT_HEADER, isSlackFrame } from "../connections/kinds/slack-app/deposit.js";
 import { kindReceiver, SetupHolds } from "../connections/mailbox.js";
 import { runSetup } from "../connections/test-fixtures.js";

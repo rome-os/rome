@@ -1,11 +1,11 @@
 import type { ServiceCase } from "../../test/service-cases.js";
-import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import { oauthTestService } from "../oauth/test-service.js";
 
 const address = (which: string) => `${which}@example.com`;
 
 export const outlookCase: ServiceCase = {
   kind: "microsoft",
-  descriptor: () => oauthDescriptor("microsoft"),
+  service: () => oauthTestService("microsoft"),
   account: (which) => ({
     credential: {
       material: { accessToken: `token-${which}` },

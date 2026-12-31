@@ -32,8 +32,8 @@ import {
   type FeishuConfig,
   isFeishuAuthError,
 } from "./feishu.js";
-import type { Service } from "../../service-adapter.js";
-import { feishuWorks } from "./service-adapter.js";
+import type { Service } from "../../service.js";
+import { feishuWorks } from "./api.js";
 import type { createFeishuRequest } from "./transport.js";
 import { CredentialRejected } from "../../errors.js";
 import { promised } from "../../promised.js";
@@ -66,7 +66,7 @@ export interface FeishuAppMaterial {
  * control, who is let in, and loaded-agent lister the group-config
  * card offers. `createChannel` is injectable so tests drive a fake LarkChannel.
  */
-export interface FeishuDescriptorDeps {
+export interface FeishuDeps {
   chatSettings: ChatSettingsPort;
   /** Takes a press on a card, or an ask for one. Absent, nothing is answered. */
   pressed?: FeishuConfig["pressed"];
@@ -437,11 +437,11 @@ export const registerFeishuAgentApp: FeishuSetupDeps["registerAgentApp"] = Effec
 );
 
 /**
- * Build the Feishu descriptor. Repos + the agent lister are threaded in at
+ * Build the Feishu service. Repos + the agent lister are threaded in at
  * registration time; `deps.createChannel` is injectable so the fault-mapping
  * tests can drive a fake LarkChannel without the network.
  */
-export function createFeishuDescriptor(deps: FeishuDescriptorDeps): Service {
+export function feishuService(deps: FeishuDeps): Service {
   const probeCredentials = deps.probeCredentials ?? probeFeishuCredentials;
   const registerAgentApp = deps.registerAgentApp ?? registerFeishuAgentApp;
   const fetchBotName = deps.fetchBotName ?? fetchFeishuBotName;
@@ -463,7 +463,7 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): Service {
 }
 
 /** Feishu's messaging, on a bot. */
-export function feishuMessaging(deps: FeishuDescriptorDeps): MessagingAdapter {
+export function feishuMessaging(deps: FeishuDeps): MessagingAdapter {
   const createChannel = deps.createChannel ?? createLarkChannel;
   return messagingAdapter({
     whose: "rome",

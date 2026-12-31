@@ -3,10 +3,10 @@
 
 import { Deferred, Effect } from "effect";
 import { callerOf } from "../../built-in-tool.js";
-import { followNothing, NoAnswer, type Service } from "../../service-adapter.js";
+import { followNothing, NoAnswer, type Service } from "../../service.js";
 import { calendarOperations, messagesList } from "./calendar-im.js";
 import { dataOperations, scopesList } from "./data-operations.js";
-import type { FeishuAppMaterial } from "./descriptor.js";
+import type { FeishuAppMaterial } from "./service.js";
 import { documentOperations } from "./documents.js";
 import { addressOf, createFeishuRequest } from "./transport.js";
 
