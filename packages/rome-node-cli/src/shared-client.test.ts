@@ -314,7 +314,7 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
         kind: "unavailable",
         // An older Mac also says whether it opened a guide, which callers no longer pass on.
         details: { missing: details.missing, code: refusal.error.code },
-        message: expect.stringMatching(/Screen Recording.*Grant access/),
+        message: expect.stringMatching(/Screen Recording.*Settings → Permissions.*Grant access/),
       },
     });
   }, 30000);

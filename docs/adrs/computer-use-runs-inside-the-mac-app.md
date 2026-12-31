@@ -30,7 +30,7 @@ The window helper is a program inside the Rome Mac app, `Contents/MacOS/rome-com
 ## Consequences
 
 - The helper uses no launch agent, no `SMAppService` and no copy. `rome-node` hosts no window control, and still calls `computer.*` on a Mac that runs the app.
-- The app checks no grant before the person turns Computer Use on, because a check on macOS 26 lists the app in System Settings. A window call before that, or with a grant missing, asks the agent to send the person to **Grant access** in the account menu.
+- The app checks no grant before the person turns Computer Use on, because a check on macOS 26 lists the app in System Settings. A window call before that, or with a grant missing, asks the agent to send the person to **Grant access** in Settings → Permissions.
 - A helper that misses a Screen Recording grant that a new process sees exits with `restart_required`, and the next call starts another helper.
 - Every program the app starts has Rome's grants, including a program the agent runs through remote execution. Such a program can record the screen or use Accessibility outside a window session. The device switch covers both, and the person accepts that when they grant Rome.
 - Accessibility is one grant for Computer Use and sending selected text.
