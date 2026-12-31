@@ -1280,8 +1280,8 @@ class ConnectionImpl implements Connection {
           if (outcome.answer !== "renewed") return;
           const now = this.registry.now();
           await this.replaceGrant((current) => renewedGrant(current, outcome.credential, now));
-          this.cred = outcome.credential;
           this.scopes = outcome.credential.scopes ?? this.scopes;
+          this.cred = { ...outcome.credential, ...(this.scopes && { scopes: this.scopes }) };
         },
         "save-broken": async () => {
           const reason = `renewal refused: ${outcome.answer === "refused" ? outcome.reason : ""}`;

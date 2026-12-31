@@ -86,9 +86,11 @@ const CONTRACT = {
     added: true,
     summary: true,
   } satisfies Members<SetupGrant>,
-  "SetupGrant.credential": { material: true, expiresAt: true } satisfies Members<
-    SetupGrant["credential"]
-  >,
+  "SetupGrant.credential": {
+    material: true,
+    expiresAt: true,
+    scopes: true,
+  } satisfies Members<SetupGrant["credential"]>,
   "SetupGrant.connectedBy": { id: true } satisfies Members<NonNullable<SetupGrant["connectedBy"]>>,
   "SetupGrant.added": { address: true, name: true, tools: true } satisfies Members<
     NonNullable<SetupGrant["added"]>

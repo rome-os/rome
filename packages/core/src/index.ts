@@ -3389,7 +3389,7 @@ async function main() {
     void messageHooks.addChannels(heard);
   });
 
-  await convertOlderGrants(connectionRegistry.getRepository());
+  await convertOlderGrants(connectionsRepository);
   // Hydrate connection/grant state without starting provider transports, so
   // the boot passes below finish before any Talk epoch can admit messages.
   await connectionRegistry.load({ deferCapabilities: true });
