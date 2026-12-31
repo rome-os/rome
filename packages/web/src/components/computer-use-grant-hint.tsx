@@ -30,7 +30,7 @@ export function ComputerUseGrantHint({
             className={
               iconOnly
                 ? // A near miss would toggle the row, so the hit area grows on every side but the switch's.
-                  "relative -my-0.5 before:absolute before:inset-y-[-3px] before:right-0 before:-left-1 hover:bg-warning-bg"
+                  "relative -my-1 before:absolute before:inset-y-[-3px] before:right-0 before:-left-1 hover:bg-warning-bg dark:hover:bg-warning-bg"
                 : "bg-warning-bg text-warning-fg hover:bg-warning-bg/80"
             }
             onClick={(event) => {
