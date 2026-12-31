@@ -24,6 +24,7 @@ import {
   updateGrant,
   takesBackWith,
 } from "../../connections/test-fixtures.js";
+import { CredentialRejected } from "../../connections/errors.js";
 import type { Credential, ProfileRecord } from "../../connections/types.js";
 import { domainOf } from "../../connections/platform.js";
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
@@ -250,9 +251,10 @@ describe("GET /connections", () => {
     expect(accountOf(none)).not.toHaveProperty("communities");
   });
 
-  it("lists the settings Rome cannot read and the chat link the kind reads from the profile, apart from the status", async () => {
+  it("lists the settings Rome cannot read and the chat link while the sign-in works, apart from the status", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const fixture = makePasteTalkWithProfile();
+    const messaging = fixture.descriptor.capabilities.messaging!;
     const toCheck = {
       id: "fake.replies",
       params: {},
@@ -263,19 +265,38 @@ describe("GET /connections", () => {
     const chatLink = { url: "https://platform.test/chat", qr: "data:image/png;base64,AA" };
     registry.register({
       ...fixture.descriptor,
-      settingsToCheck: () => [toCheck],
-      chatLinkOf: (record) => (record.login === "rome_bot" ? chatLink : null),
+      capabilities: {
+        messaging: {
+          ...messaging,
+          createClient: (cred, kit) => ({
+            ...messaging.createClient(cred, kit),
+            status: {
+              settingsToCheck: () => [toCheck],
+              chatLink: () => (kit.profile.login === "rome_bot" ? chatLink : null),
+            },
+          }),
+        },
+      },
     });
     const conn = await registry.connect("fake-telegram", "Telegram");
     await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential(), {
       name: "Rome Bot",
       login: "rome_bot",
     });
-    const [listed] = (await (await makeApp(registry).request("/connections")).json()).connections;
+    const read = async () =>
+      (await (await makeApp(registry).request("/connections")).json()).connections[0];
 
+    const listed = await read();
     expect(listed.status).toEqual({ state: "working" });
     expect(listed.settingsToCheck).toEqual([toCheck]);
     expect(listed.chatLink).toEqual(chatLink);
+
+    const refused = new CredentialRejected({ grant: "bot" });
+    fixture.talkerFactory.instances.at(-1)!.state.fault!(refused);
+    await rs.waitFor(() => expect(conn.state()).toBe("broken"));
+    const broken = await read();
+    expect(broken).not.toHaveProperty("settingsToCheck");
+    expect(broken).not.toHaveProperty("chatLink");
   });
 
   it("shows a degraded grant as broken, with every capability locked", async () => {

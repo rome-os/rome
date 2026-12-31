@@ -8,6 +8,7 @@
 import { createLogger } from "../logger.js";
 import { accountIn } from "./connection.js";
 import type { GrantValue } from "./grant.js";
+import type { ConnectionsRepository } from "./repository.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { ConnectionDescriptor } from "./types.js";
 
@@ -33,9 +34,9 @@ function withAccount(grant: GrantValue, descriptor: ConnectionDescriptor): Grant
 
 /** Saves each grant of the older form in today's. */
 export async function convertOlderGrants(
-  registry: Pick<ConnectionRegistry, "getDescriptor" | "getRepository">,
+  store: Pick<ConnectionsRepository, "all" | "update">,
+  registry: Pick<ConnectionRegistry, "getDescriptor">,
 ): Promise<void> {
-  const store = registry.getRepository();
   for (const { id, connectionKind, grant } of await store.all()) {
     const descriptor = registry.getDescriptor(connectionKind);
     if (!descriptor) continue;

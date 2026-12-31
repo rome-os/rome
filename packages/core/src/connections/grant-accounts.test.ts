@@ -34,7 +34,7 @@ async function earlierGrants(botIds: string[]) {
     });
     ids.push(id);
   }
-  await convertOlderGrants(registry);
+  await convertOlderGrants(ledger, registry);
   return { ...db, ledger, registry, ids };
 }
 

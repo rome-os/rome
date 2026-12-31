@@ -32,13 +32,7 @@ export function accountIn(descriptor: ConnectionDescriptor, profile: ProfileReco
   } catch {
     // Shown as far as it read.
   }
-  const name =
-    text ||
-    (shown?.[descriptor.mentionedBy ?? "handle"] ??
-      shown?.handle ??
-      shown?.email ??
-      shown?.displayName) ||
-    label;
+  const name = text || (shown?.handle ?? shown?.email ?? shown?.displayName) || label;
   return { id, name, ...shown };
 }
 

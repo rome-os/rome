@@ -4,27 +4,23 @@ import type { ConnectionRegistry } from "./registry.js";
 
 type Held = Pick<ConnectionRegistry, "all" | "getDescriptor">;
 
-/** The kind of a connection and the account it reaches. Null for a connection
- *  Rome does not know. */
+/** A connection and its kind, or null for one Rome does not know. */
 function shown(registry: Held, connectionId: string) {
   const connection = registry.all().find((c) => c.id === connectionId);
   if (!connection) return null;
-  return {
-    descriptor: registry.getDescriptor(connection.connectionKind),
-    account: connection.account,
-  };
+  return { connection, descriptor: registry.getDescriptor(connection.connectionKind) };
 }
 
-/** The name a mention of Rome's account behind a connection shows: the
- *  field its kind names (`mentionedBy`), the handle by default, without a
- *  leading `@`. Null for a connection Rome does not know or an account without
- *  that field. */
+/** The name a mention of Rome's account behind a connection shows, without a
+ *  leading `@`: what its client says (`AccountStatus.mentionedAs`), else the
+ *  account's handle. Null for a connection that Rome does not know or that does
+ *  not work now, and where neither names it. */
 export function ownAccountNames(registry: Held): (connectionId: string) => Promise<string | null> {
   return async (connectionId) => {
-    const found = shown(registry, connectionId);
-    const account = found?.account;
-    const name =
-      found?.descriptor?.mentionedBy === "displayName" ? account?.displayName : account?.handle;
+    const connection = shown(registry, connectionId)?.connection;
+    if (!connection?.isUnlocked("chat")) return null;
+    const { mentionedAs } = connection.accountStatus();
+    const name = mentionedAs ? mentionedAs() : connection.account?.handle;
     return name?.trim().replace(/^@/, "") || null;
   };
 }
@@ -37,7 +33,7 @@ export function ownAccountsShown(
   return async (connectionId) => {
     const found = shown(registry, connectionId);
     if (!found?.descriptor?.label) return undefined;
-    const { displayName, handle, email } = found.account ?? {};
+    const { displayName, handle, email } = found.connection.account ?? {};
     return {
       service: found.descriptor.label,
       account: accountTitle({ name: displayName ?? null, handle: handle ?? email ?? null }),

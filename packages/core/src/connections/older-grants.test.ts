@@ -151,7 +151,7 @@ it("takes the account an earlier version signed in to again", async () => {
     ...current,
     grant: { ...current.grant, profile: { ...profile, displayName: "Yu" } },
   }));
-  await convertOlderGrants(registry);
+  await convertOlderGrants(store, registry);
   expect((await store.grantOf("mail"))?.account?.displayName).toBe("Yu");
 });
 
@@ -178,7 +178,7 @@ async function boot(
   });
   const registry = new ConnectionRegistry({ repository: store });
   registry.register(descriptor);
-  await convertOlderGrants(registry);
+  await convertOlderGrants(store, registry);
   await registry.load({ deferCapabilities: true });
   return {
     store,
