@@ -16,7 +16,7 @@
 import { ownAccountConnected } from "../../access/application/own-account-connect.js";
 import { createHmac } from "node:crypto";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { ApprovalsRepository } from "../../apps/repositories/approvals.js";
 import { connectionsRoutes } from "./connections.js";
 import { setupsRoutes } from "./setups.js";
@@ -68,6 +68,14 @@ function makeSettingsStore(initial?: Record<string, unknown>) {
     },
   };
 }
+
+// Rome Cloud gives the address, so the setup runs only on a Rome linked to it.
+beforeEach(() => {
+  rs.stubEnv("PANTHEON_BASE_ORIGIN", "https://rome-cloud.example");
+});
+afterEach(() => {
+  rs.unstubAllEnvs();
+});
 
 describe("makeEmailSetup (coroutine)", () => {
   it("shows provisioning progress, then grants the provisioned coordinates + email profile", async () => {

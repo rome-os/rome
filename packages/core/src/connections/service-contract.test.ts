@@ -22,17 +22,12 @@ const CONTRACT = {
     reviveProfile: true,
     custody: true,
     onDisconnect: true,
-    deprecated: true,
     added: true,
-    unlisted: true,
     finishesOn: true,
     needsRomeCloud: true,
     romesOwnAccount: true,
     accountIdOf: true,
     knowsAgain: true,
-    link: true,
-    startsWithConcierge: true,
-    chatRules: true,
     autoFollow: true,
     oldCalls: true,
     accountText: true,
@@ -82,7 +77,6 @@ const CONTRACT = {
   SetupGrant: {
     credential: true,
     profile: true,
-    connectedBy: true,
     added: true,
     summary: true,
   } satisfies Members<SetupGrant>,
@@ -91,7 +85,6 @@ const CONTRACT = {
     expiresAt: true,
     scopes: true,
   } satisfies Members<SetupGrant["credential"]>,
-  "SetupGrant.connectedBy": { id: true } satisfies Members<NonNullable<SetupGrant["connectedBy"]>>,
   "SetupGrant.added": { address: true, name: true, tools: true } satisfies Members<
     NonNullable<SetupGrant["added"]>
   >,

@@ -135,9 +135,6 @@ describe("connecting Rome's Slack app (R1)", () => {
       botUserId: "U_BOT",
       depositKey: "key-1",
     });
-    // The member who approved connected the app, but their account is not the
-    // bot's, so it is not the guardian's until they send an account code.
-    expect(grant.connectedBy).toEqual({ id: "T_A/U_GUARDIAN" });
     expect(slackAppAccountId(grant.profile ?? {})).toBe("T_A/U_BOT");
   });
 
@@ -152,7 +149,6 @@ describe("connecting Rome's Slack app (R1)", () => {
 
   it("names the account the way the Slack bot kind does", () => {
     const d = descriptor();
-    expect(d.link).toBe("own_account");
     expect(d.accountIdOf?.({ teamId: "T_A", botUserId: "U_BOT" })).toBe("T_A/U_BOT");
   });
 

@@ -226,7 +226,6 @@ export function makeWhatsAppSetup(deps: WhatsAppDescriptorDeps): SetupFn {
     return {
       credential: { material, expiresAt: "never" },
       profile,
-      connectedBy: { id: selfJid },
       summary: {
         title: "WhatsApp connected",
         body: [`${profile ? `+${profile.phoneNumber}` : "Your WhatsApp"} is linked.`],
@@ -270,12 +269,13 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
     reviveProfile: (record) => reviveWhatsAppProfile(record),
     accountIdOf: (record) => (typeof record.jid === "string" && record.jid) || null,
     grant: "session",
-    // Today's behaviour, stated: chats wake on every message the platform
-    // delivers, and only the session reset is the guardian's to set.
-    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: sessionScheme,
     capabilities: {
       messaging: messagingAdapter({
+        whose: "person",
+        // Today's behaviour, stated: chats wake on every message the platform
+        // delivers, and only the session reset is the guardian's to set.
+        chatRules: SESSION_RESET_ONLY_CHAT_RULES,
         features: ["attachments", "directChats"],
         createClient(cred, kit: RuntimeKit) {
           const material = asSessionMaterial(cred.material as SecretRecord);

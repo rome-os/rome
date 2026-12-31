@@ -417,9 +417,8 @@ describe("GET /connections", () => {
       channel: null,
       platform: null,
       account: null,
-      link: null,
+      link: "own_account",
       status: null,
-      // A kind that declares no chat rules offers the session reset alone.
       chatRules: ["session.reset"],
       chatRuleDefaults: expect.objectContaining({
         activation: { mode: "all", botMessages: "all", whenOthersMentioned: "respond" },
@@ -430,9 +429,10 @@ describe("GET /connections", () => {
   it("lists the chat rules each kind offers, in the dashboard's order, and none for a kind with no chats", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const telegram = makePasteTalkWithProfile();
-    telegram.descriptor.chatRules = { offers: ["session.reset", "enabled"] };
+    Object.assign(telegram.descriptor.capabilities.messaging!, {
+      chatRules: { offers: ["session.reset", "enabled"] },
+    });
     const discord = makeBotAll();
-    discord.descriptor.chatRules = { offers: [] };
     delete (discord.descriptor.capabilities as { messaging?: unknown }).messaging;
     registry.register(telegram.descriptor);
     registry.register(discord.descriptor);
@@ -467,23 +467,17 @@ describe("GET /connections", () => {
 
   it("offers no placeholder for a deprecated kind, and still lists one already connected", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const telegram = makePasteTalkWithProfile();
-    registry.register({ ...telegram.descriptor, deprecated: true });
-    registry.register({ ...makeBotAll().descriptor, deprecated: true });
-    const tg = await registry.connect("fake-telegram", "Telegram");
-    await registry.giveGrant("fake-telegram", tg.id, "bot", telegram.validCredential());
+    const bot = makePasteTalkWithProfile();
+    registry.register({ ...bot.descriptor, connectionKind: "discord" });
+    const list = async () => (await makeApp(registry).request("/connections")).json();
+    expect(await list()).toMatchObject({ connections: [], kinds: [] });
 
-    const res = await makeApp(registry).request("/connections");
-    const { connections, kinds } = await res.json();
+    const { id } = await registry.giveGrant("discord", undefined, "bot", bot.validCredential());
 
-    expect(
-      connections.map((c: { connectionKind: string; id: string | null }) => [
-        c.connectionKind,
-        c.id,
-      ]),
-    ).toEqual([["fake-telegram", tg.id]]);
+    const { connections, kinds } = await list();
+    expect(connections.map((c: { id: string | null }) => c.id)).toEqual([id]);
     // Nor another account of it.
-    expect(kinds).toEqual([expect.objectContaining({ kind: "fake-telegram", connect: null })]);
+    expect(kinds).toEqual([expect.objectContaining({ kind: "discord", connect: null })]);
   });
 
   it("offers another account of a connected kind, unless the account is Rome's own", async () => {
@@ -538,23 +532,14 @@ describe("GET /connections", () => {
 
   it("lists no kind for an unlisted kind, connected or not, and keeps its connection", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const telegram = makePasteTalkWithProfile();
-    registry.register({ ...telegram.descriptor, unlisted: true });
-    registry.register({ ...makeBotAll().descriptor, unlisted: true });
-    const tg = await registry.connect("fake-telegram", "Telegram");
+    const agents = makePasteTalkWithProfile();
+    registry.register({ ...agents.descriptor, connectionKind: "agents" });
+    const list = async () => (await makeApp(registry).request("/connections")).json();
+    expect(await list()).toMatchObject({ connections: [{ id: null }], kinds: [] });
 
-    const { kinds, connections } = await (await makeApp(registry).request("/connections")).json();
+    const { id } = await registry.giveGrant("agents", undefined, "bot", agents.validCredential());
 
-    expect(kinds.map((k: { kind: string }) => k.kind)).toEqual([]);
-    expect(
-      connections.map((c: { connectionKind: string; id: string | null }) => [
-        c.connectionKind,
-        c.id,
-      ]),
-    ).toEqual([
-      ["fake-discord", null],
-      ["fake-telegram", tg.id],
-    ]);
+    expect(await list()).toMatchObject({ connections: [{ id }], kinds: [] });
   });
 
   it("says a kind Rome Cloud connects cannot be connected on a Rome not linked to it", async () => {
@@ -1120,13 +1105,9 @@ describe("GET /connections accounts", () => {
       },
     });
     registry.register({ ...telegram.descriptor, connectionKind: "telegram" });
-    registry.register({
-      ...telegram.descriptor,
-      connectionKind: "concierge_bot",
-      startsWithConcierge: true,
-    });
+    registry.register({ ...telegram.descriptor, connectionKind: "slack_app" });
     const conn = await registry.connect("telegram");
-    const concierge = await registry.connect("concierge_bot");
+    const concierge = await registry.connect("slack_app");
     const channel = records.idOf(conn.id) as string;
 
     const { connections } = await (await makeApp(registry, { db }).request("/connections")).json();
@@ -1151,8 +1132,7 @@ describe("GET /connections accounts", () => {
           records.claim(tx, event.connection, event.connection.createdAt);
       },
     });
-    const { link: _takesNone, ...descriptor } = telegram.descriptor;
-    registry.register({ ...descriptor, connectionKind: "whatsapp" });
+    registry.register({ ...telegram.descriptor, connectionKind: "whatsapp" });
     const conn = await registry.connect("whatsapp");
 
     const { connections } = await (await makeApp(registry, { db }).request("/connections")).json();
@@ -1176,8 +1156,7 @@ describe("GET /connections by account", () => {
       connectionKind: "telegram",
       accountIdOf: (profile) => String(profile.id),
     });
-    const { link: _takesNone, ...descriptor } = telegram.descriptor;
-    registry.register({ ...descriptor, connectionKind: "whatsapp" });
+    registry.register({ ...telegram.descriptor, connectionKind: "whatsapp" });
     const first = await registry.giveGrant(
       "telegram",
       undefined,

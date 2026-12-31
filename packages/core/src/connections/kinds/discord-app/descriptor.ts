@@ -11,6 +11,7 @@ import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { headerOf } from "../../mailbox.js";
 import { type MessagingClient, messagingAdapter } from "../../messaging/adapter.js";
+import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
 import type {
@@ -186,18 +187,12 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     reviveProfile: (record) => toDiscordAppDisplay(discordAppGrantProfileSchema.parse(record)),
     accountIdOf: (record: ProfileRecord) =>
       typeof record.botId === "string" && record.botId ? record.botId : null,
-    link: "own_account",
-    // It answers as the guardian's Concierge from the first message, like
-    // Rome's Slack app (docs/adrs/channels-and-connectors-are-one-connection.md).
-    startsWithConcierge: true,
-    // An official app offers no chat rules: every chat runs at the defaults.
-    chatRules: { offers: [] },
     grant: "bot",
     address: DISCORD_WORKER_ORIGIN,
     serviceId: "discord",
     adapter: discordAppServiceAdapter(
       {
-        requestAccess: makeDiscordAppSetup(deps),
+        requestAccess: throughRomeCloud(makeDiscordAppSetup(deps)),
         // Access comes through the setup only. A refused token needs the setup again.
         renewAccess: (_address, credential) => guardianOnly(credential),
         // Every binding of this instance goes at the Worker, and the bot leaves
@@ -216,6 +211,9 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     ),
     capabilities: {
       messaging: messagingAdapter({
+        whose: "rome",
+        // An official app offers no chat rules: every chat runs at the defaults.
+        chatRules: { offers: [] },
         features: ["spaces", "typing", "reactions", "history"],
         createClient(cred, kit) {
           let { depositKey, botId, botUsername } = materialOf(cred.material);

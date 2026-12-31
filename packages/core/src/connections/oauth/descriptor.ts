@@ -115,8 +115,6 @@ export interface OAuthProviderSetupDeps {
  *      profile lands only once the redeem proves the grant, via the manager's
  *      `registry.giveGrant` (which re-materializes the tmpfs token file + gh/git
  *      shell auth through custody). Abandoning at any point writes nothing.
- *
- * OAuth providers are not channels, so the grant omits `connectedBy`.
  */
 export function makeOAuthProviderSetup(
   provider: OAuthProvider,

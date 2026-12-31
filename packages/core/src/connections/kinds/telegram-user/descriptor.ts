@@ -215,9 +215,7 @@ type OpenTelegramUserLogin = (
  *   5. stop the login client, then return the terminal grant: the serialized
  *      session material + identity profile.
  * The runtime performs the single durable write from the returned grant;
- * cancel/abandon stops the login client and writes nothing. The grant names the
- * signed-in account (`connectedBy`), the same id `accountIdOf` records on the
- * channel.
+ * cancel/abandon stops the login client and writes nothing.
  */
 export function makeTelegramUserSetup(deps: { openLogin: OpenTelegramUserLogin }): SetupFn {
   return Effect.fnUntraced(function* (interact, ctx) {
@@ -285,7 +283,6 @@ export function makeTelegramUserSetup(deps: { openLogin: OpenTelegramUserLogin }
     return {
       credential: { material: telegramUserMaterialFromSettings(account), expiresAt: "never" },
       profile: telegramUserProfileFromSettings(account) ?? undefined,
-      ...(account.userId ? { connectedBy: { id: account.userId } } : {}),
       summary: {
         title: "Telegram account connected",
         body: [
@@ -333,14 +330,14 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
     finishesOn: "web",
     reviveProfile: (record) => reviveTelegramUserProfile(record),
     accountIdOf: (record) => (typeof record.userId === "string" && record.userId) || null,
-    link: "delegate",
     grant: "session",
-    // Today's behaviour, stated: chats wake on every message the platform
-    // delivers, and only the session reset is the guardian's to set.
-    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: session,
     capabilities: {
       messaging: messagingAdapter({
+        whose: "person",
+        // Today's behaviour, stated: chats wake on every message the platform
+        // delivers, and only the session reset is the guardian's to set.
+        chatRules: SESSION_RESET_ONLY_CHAT_RULES,
         features: ["attachments", "chats"],
         createClient(cred, kit) {
           const settings = telegramUserSettingsFromMaterial(cred.material as SecretRecord);

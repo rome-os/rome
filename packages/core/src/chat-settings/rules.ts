@@ -29,16 +29,13 @@ export {
  *  fields, in the order the app SDK declares them. */
 export const CHAT_RULE_NAMES: readonly ChatRuleName[] = CONVERSATION_SETTING_FIELDS;
 
-/** The rules of a chat whose kind Rome has not registered or that declares
- *  none, such as Rome's own webchat: only the session reset, waking on every
- *  message, as every kind outside the old table ran before kinds declared
- *  their rules. Every kind that hears messages declares its own. */
+/** The rules of a chat whose kind Rome has not registered, such as Rome's own
+ *  webchat: only the session reset, waking on every message. */
 export const UNDECLARED_CHAT_RULES: KindChatRules = SESSION_RESET_ONLY_CHAT_RULES;
 
 /** The rules a kind's group chats offer the guardian, in the order the
  *  dashboard lists them. */
-export function offeredChatRules(kind: KindChatRules | undefined): ChatRuleName[] {
-  const offers = (kind ?? UNDECLARED_CHAT_RULES).offers;
+export function offeredChatRules({ offers }: KindChatRules): ChatRuleName[] {
   return CHAT_RULE_NAMES.filter((rule) => offers.includes(rule));
 }
 
