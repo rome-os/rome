@@ -1738,6 +1738,7 @@ class ConnectionImpl implements Connection {
     return {
       connectionId: this.id,
       accountId: this.descriptor.accountIdOf?.(this.profile) ?? null,
+      profile: this.profile,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
       privateState: {
