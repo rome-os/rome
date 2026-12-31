@@ -61,6 +61,16 @@ function registerEveryKind(registry: ConnectionRegistry): void {
   }
 }
 
+it("registers a reader of mail for the services that keep mail, and for no other", () => {
+  const readers: string[] = [];
+  registerEveryKind({
+    register: ({ connectionKind }, contracts) => {
+      if (contracts?.mailReader) readers.push(connectionKind);
+    },
+  } as Pick<ConnectionRegistry, "register"> as ConnectionRegistry);
+  expect(readers).toEqual(["google", "microsoft"]);
+});
+
 describe("kinds whose account is Rome's own", () => {
   it("are the ones nobody signs in to, so every other kind takes several accounts", () => {
     const registered = new Map<string, ConnectionDescriptor>();
