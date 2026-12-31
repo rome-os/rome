@@ -123,18 +123,14 @@ struct DrawerView: View {
         .contextMenu { topicMenu(chat, pinned: false, archived: true) }
     }
 
-    /// The same items as the chat's header "…" (`TopicHeaderMenu`),
-    /// without Settings: Pin, Rename, Archive and Delete; an archived chat
+    /// The same items as the chat's header "…" (`TopicHeaderMenu`): Pin, Rename, Archive and Delete; an archived chat
     /// only Unarchive and Delete; an app's main chat Pin and Archive, or
     /// Unarchive; a chat on a connection only Pin. No row has swipe actions: these are seldom used,
     /// and are in the menu.
     @ViewBuilder
     private func topicMenu(_ chat: ConciergeChat, pinned: Bool, archived: Bool = false) -> some View {
-        ForEach(TopicHeaderMenu(blank: false, archived: archived, appMain: chat.appMain == true, onConnection: chat.connection != nil, row: true).items, id: \.self) { item in
+        ForEach(TopicHeaderMenu(blank: false, archived: archived, appMain: chat.appMain == true, onConnection: chat.connection != nil).items, id: \.self) { item in
             switch item {
-            case .settings:
-                // Only the header's "…" has it.
-                EmptyView()
             case .pin:
                 TopicPinButton(pinned: pinned) { pin(chat.id, !pinned) }
             case .rename:

@@ -108,7 +108,7 @@ private func launchForPhotos(standIn: Bool) -> XCUIApplication {
 }
 
 @MainActor
-private func openNewTopicChat(_ app: XCUIApplication) {
+func openNewTopicChat(_ app: XCUIApplication) {
     let navigation = app.buttons.matching(identifier: "Open navigation").allElementsBoundByIndex.first { $0.isHittable }
         ?? app.buttons["Open navigation"].firstMatch
     XCTAssertTrue(navigation.waitForExistence(timeout: 20))
@@ -131,7 +131,7 @@ private func waitForKeyboard(_ app: XCUIApplication) {
 /// too, so the tap goes to the one on screen.
 @MainActor
 private func chooseFromLibrary(_ app: XCUIApplication) {
-    let buttons = app.buttons.matching(identifier: "Add photos or files")
+    let buttons = app.buttons.matching(identifier: "composer-plus")
     XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 10))
     let plus = buttons.allElementsBoundByIndex.first { $0.isHittable && $0.frame.width <= 60 }
     XCTAssertNotNil(plus, "no + on screen:\n\(app.debugDescription)")

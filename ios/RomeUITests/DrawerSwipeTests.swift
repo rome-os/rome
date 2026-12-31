@@ -1,7 +1,7 @@
 import XCTest
 
-/// The drawer's topic chat rows: no swipe actions, press and hold for Settings,
-/// Pin, Rename, Archive and Delete, on the demo data. A sideways drag never opens a
+/// The drawer's topic chat rows: no swipe actions, press and hold for Pin,
+/// Rename, Archive and Delete, on the demo data. A sideways drag never opens a
 /// chat, and the drawer still closes with a drag to the left, on a row or on
 /// the page beside it. Each check keeps a screenshot.
 final class DrawerSwipeTests: XCTestCase {
@@ -144,7 +144,6 @@ final class DrawerSwipeTests: XCTestCase {
         openDrawer(app)
         let row = row(app, topic)
         let pin = openMenu(app, row, showing: "Pin")
-        XCTAssertFalse(app.buttons["Settings"].exists, "Settings are in the chat's header only")
         XCTAssertTrue(app.buttons["Rename"].exists)
         XCTAssertTrue(app.buttons["Archive"].exists)
         XCTAssertTrue(app.buttons["Delete"].exists)
@@ -239,6 +238,7 @@ final class DrawerSwipeTests: XCTestCase {
     func testRenameFromTheHeaderRenamesTheChat() {
         let app = launch()
         let rename = openHeaderMenu(app, showing: "Rename")
+        XCTAssertFalse(app.buttons["Settings"].exists)
         keep("header-menu")
         rename.tap()
         let alert = app.alerts["Rename chat"]
@@ -250,24 +250,6 @@ final class DrawerSwipeTests: XCTestCase {
         XCTAssertTrue(alert.waitForNonExistence(timeout: 15))
         openDrawer(app, showing: "\(topic) 2")
         XCTAssertTrue(row(app, "\(topic) 2").waitForExistence(timeout: 15))
-    }
-
-    /// The chat's header "…" opens its settings, its name filled in, and the
-    /// row shows a new name once it is saved.
-    @MainActor
-    func testSettingsFromTheHeaderRenamesTheChat() {
-        let app = launch()
-        openHeaderMenu(app, showing: "Settings").tap()
-        let field = app.textFields["Name"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 15))
-        waitFor("value == %@", field, topic)
-        keep("settings-sheet")
-        field.tap()
-        field.typeText(" 2")
-        app.buttons["Save"].tap()
-        XCTAssertTrue(field.waitForNonExistence(timeout: 15))
-        openDrawer(app, showing: "\(topic) 2")
-        XCTAssertTrue(self.row(app, "\(topic) 2").waitForExistence(timeout: 15))
     }
 
     /// Delete from the menu always asks; Archive goes ahead at once for a

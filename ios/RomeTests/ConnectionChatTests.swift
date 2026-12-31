@@ -24,19 +24,9 @@ import Testing
         #expect(grouped.channels == true)
     }
 
-    /// Its menus offer Settings and Pin: it is never archived or deleted,
+    /// Its menus offer only Pin: it is never archived or deleted,
     /// since its platform keeps it.
-    @Test func aChatOnAConnectionsMenuOffersSettingsAndPin() {
-        #expect(TopicHeaderMenu(blank: false, archived: false, onConnection: true).items == [.settings, .pin])
-    }
-
-    /// Its Settings keep its name when the instance says so, and a save sends none.
-    @Test func itsSettingsKeepItsName() throws {
-        let json = #"{"name":"plans","workingFolders":[],"canEdit":true,"fixedName":true}"#
-        let settings = try JSONDecoder().decode(ChatSettings.self, from: Data(json.utf8))
-        #expect(settings.fixedName == true)
-        let update = ChatSettingsChanges.update(loaded: settings, main: settings.fixedName == true, name: "Renamed", folders: [.project("site")])
-        #expect(update.name == nil)
-        #expect(update.workingFolders?.count == 1)
+    @Test func aChatOnAConnectionsMenuOffersOnlyPin() {
+        #expect(TopicHeaderMenu(blank: false, archived: false, onConnection: true).items == [.pin])
     }
 }

@@ -175,14 +175,18 @@ final class TranscriptStore {
 
     /// Share mode and the chat's share links.
     let share: ChatShareFlow
+    /// The chat's working folders.
+    let folders: ChatFolders
 
     init(sessionId: String, kind: Kind, backend: RomeBackend) {
         self.sessionId = sessionId
         self.kind = kind
         self.backend = backend
         share = ChatShareFlow(backend: backend)
+        folders = ChatFolders(chatId: sessionId, backend: backend)
         share.chat = self
         actions.store = self
+        folders.say = { [weak self] in self?.say($0) }
     }
 
     /// Answers given to cards, as stored.
@@ -1090,7 +1094,11 @@ final class TranscriptStore {
                 refreshReadsChat = false
                 await reload(readsTurns: turns)
                 // Inside the loop, so a resync asked meanwhile is not lost.
-                if chat { await readChatSession() }
+                if chat {
+                    await readChatSession()
+                    // Rome may have changed them in the turn that ended.
+                    await folders.readAgain()
+                }
             } while resyncAgain
             resyncWork = nil
         }

@@ -282,11 +282,12 @@ final class Workspace {
     /// A file linked in a chat is open over it, in Quick Look or the share sheet.
     var linkedFileShown = false
 
-    /// Something a chat opened covers it: its share sheet or a linked file.
-    /// Replies behind it are not read, and its pushes show.
-    /// A topic chat's Settings sheet is up over it.
-    var chatSettingsShown = false
-    var sheetCoversChat: Bool { sharingCoversChat || linkedFileShown || chatSettingsShown }
+    /// A chat's list of working folders is open over it.
+    var workingFoldersShown = false
+
+    /// Something a chat opened covers it: its share sheet, a linked file or
+    /// its working folders. Replies behind it are not read, and its pushes show.
+    var sheetCoversChat: Bool { sharingCoversChat || linkedFileShown || workingFoldersShown }
 
     func topicStore(_ chatId: String) -> TranscriptStore {
         Self.used(chatId, in: &recentTopics)
@@ -444,26 +445,12 @@ final class Workspace {
         return app
     }
 
-    /// A Concierge chat's settings, as the server has them.
-    func chatSettings(_ chatId: String) async throws -> ChatSettings {
-        try await backend.chatSettings(chatId: chatId)
-    }
-
-    /// Saves a Concierge chat's changed settings; a nil field stays. Throws
-    /// the server's refusal: 409 when the folders or the notes changed
-    /// meanwhile.
-    func saveChatSettings(_ chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings {
-        let saved = try await backend.updateChatSettings(chatId: chatId, update)
-        if update.name != nil {
-            topics.rename(chatId, to: saved.name)
-            archivedTopics.rename(chatId, to: saved.name)
-        }
-        return saved
-    }
-
     /// Renames a topic chat. Returns whether the server took it.
     func renameTopic(_ chatId: String, to name: String) async -> Bool {
-        (try? await saveChatSettings(chatId, ChatSettingsUpdate(name: name))) != nil
+        guard let saved = try? await backend.updateChatSettings(chatId: chatId, ChatSettingsUpdate(name: name)) else { return false }
+        topics.rename(chatId, to: saved.name)
+        archivedTopics.rename(chatId, to: saved.name)
+        return true
     }
 
     /// Pins or unpins a topic chat atop the drawer's list. Returns whether the

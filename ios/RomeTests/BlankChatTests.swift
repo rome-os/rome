@@ -104,42 +104,6 @@ import Testing
         #expect(NewTopicFolders(host: "me.romeos.cc", defaults: defaults).load().isEmpty)
     }
 
-    @Test func settingsSaveOnlyWhatChanged() {
-        let loaded = ChatSettings(name: "Trip", workingFolders: [.project("website")])
-        let update = { (name: String, folders: [WorkingFolder]) in
-            ChatSettingsChanges.update(loaded: loaded, main: false, name: name, folders: folders)
-        }
-        #expect(update("Trip", [.project("website")]).isEmpty)
-        #expect(update("Kyoto trip", [.project("website")]) == ChatSettingsUpdate(name: "Kyoto trip"))
-        #expect(update("Trip", []) == ChatSettingsUpdate(workingFolders: [], expectedWorkingFolders: [.project("website")]))
-        // The main Chat sends no name.
-        #expect(ChatSettingsChanges.update(loaded: loaded, main: true, name: "", folders: [.project("website")]).isEmpty)
-    }
-
-    @Test func aConflictReadsTheFoldersAgainAndNeverUndoesARename() throws {
-        let loaded = ChatSettings(name: "Trip", workingFolders: [.project("website")])
-        // Elsewhere: renamed, and a folder added.
-        let fresh = ChatSettings(name: "Kyoto trip", workingFolders: [.project("website"), .project("notes")])
-        let merged = try #require(ChatSettingsChanges.afterConflict(loaded: loaded, fresh: fresh))
-        // The next Save sends no name: the field still holds the name first read.
-        #expect(ChatSettingsChanges.update(loaded: merged, main: false, name: "Trip", folders: merged.workingFolders).isEmpty)
-        // Nothing changed elsewhere: the refusal is something else, such as an archive.
-        #expect(ChatSettingsChanges.afterConflict(loaded: loaded, fresh: loaded) == nil)
-    }
-
-    @Test func savingSettingsSendsTheListAsReadAndRenamesTheRow() async throws {
-        let backend = FakeBackend()
-        backend.topicChats = [ConciergeChat(id: "topic-1", name: "Trip", main: false, unread: 0)]
-        backend.chatSettingsById["topic-1"] = ChatSettings(name: "Trip", workingFolders: [.project("website")])
-        let space = workspace(backend)
-        space.topics.refresh()
-        await settle()
-        let loaded = try await space.chatSettings("topic-1")
-        _ = try await space.saveChatSettings("topic-1", ChatSettingsUpdate(name: "Kyoto trip", workingFolders: [], expectedWorkingFolders: loaded.workingFolders))
-        #expect(backend.calls.last == "save topic-1 name=Kyoto trip folders= expected=p:website")
-        #expect(space.topics.chat("topic-1")?.name == "Kyoto trip")
-    }
-
     @Test func aRenameSendsOnlyTheNameAndARefusedOneKeepsTheOldName() async {
         let backend = FakeBackend()
         backend.topicChats = [ConciergeChat(id: "topic-1", name: "Trip", main: false, unread: 0)]
@@ -190,13 +154,11 @@ import Testing
         #expect(settings.workingFolders[1].deviceName == "Mac")
     }
 
-    @Test func oneEditRightCoversEverySettingAndTheOwnerIsNamed() throws {
-        let json = #"{"name":"Trip","workingFolders":[],"notes":"","decisions":[],"canEdit":false,"owner":"Ada"}"#
-        let settings = try JSONDecoder().decode(ChatSettings.self, from: Data(json.utf8))
-        #expect(settings.owner == "Ada")
+    @Test func theInstanceSaysWhoEditsTheFolders() throws {
+        let settings = try JSONDecoder().decode(ChatSettings.self, from: Data(#"{"name":"Trip","workingFolders":[],"canEdit":false,"owner":"Ada"}"#.utf8))
         #expect(!settings.editsAll)
-        let open = try JSONDecoder().decode(ChatSettings.self, from: Data(#"{"name":"Trip","workingFolders":[],"canEdit":true}"#.utf8))
-        #expect(open.editsAll && open.owner == nil)
+        let older = try JSONDecoder().decode(ChatSettings.self, from: Data(#"{"name":"Trip","workingFolders":[]}"#.utf8))
+        #expect(older.editsAll)
     }
 
     @Test func theDefaultProjectIsNoFolderToPick() throws {

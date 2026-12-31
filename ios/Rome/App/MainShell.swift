@@ -108,7 +108,7 @@ struct MainShell: View {
     @State private var appPreview: InstalledApp?
     @State private var connectPreview: String?
     @State private var folderPickerPreview: [FolderPickerRoute]?
-    @State private var chatSettingsPreview: String?
+    @State private var workingFoldersPreview: String?
     @State private var loginPreview: AIAccount?
     #endif
 
@@ -213,8 +213,8 @@ struct MainShell: View {
                 loginPreview = account
             case .folderPicker(let routes):
                 folderPickerPreview = routes
-            case .chatSettings(let id):
-                chatSettingsPreview = id
+            case .workingFolders(let id):
+                workingFoldersPreview = id
             case .composerPhotos, nil: break
             }
         }
@@ -348,14 +348,14 @@ struct MainShell: View {
                 }
                 .id(folderPickerPreview)
             }
-            if let chatSettingsPreview {
+            if let workingFoldersPreview {
                 ZStack(alignment: .bottom) {
                     Color.black.opacity(0.4).ignoresSafeArea()
-                    ChatSettingsSheet(workspace: workspace, chatId: chatSettingsPreview, appMain: workspace.topicChat(chatSettingsPreview)?.appMain == true, connection: workspace.topicChat(chatSettingsPreview)?.connection)
+                    WorkingFoldersSheet(workspace: workspace, folders: workspace.topicStore(workingFoldersPreview).folders)
                         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22, style: .continuous))
                         .padding(.top, 12)
                 }
-                .id(chatSettingsPreview)
+                .id(workingFoldersPreview)
             }
         }
         #endif

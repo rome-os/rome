@@ -373,7 +373,7 @@ final class DemoBackend: RomeBackend {
         return parent.hasSuffix("/") ? parent + name : parent + "/" + name
     }
 
-    /// Each Concierge chat's settings, as Settings changed them.
+    /// Each Concierge chat's settings, as the app changed them.
     private var demoChatSettings: [String: ChatSettings] = [:]
 
     /// The demo's chat on a connection.
@@ -381,10 +381,6 @@ final class DemoBackend: RomeBackend {
 
     func chatSettings(chatId: String) async throws -> ChatSettings {
         if let settings = demoChatSettings[chatId] { return settings }
-        if chatId == Self.discordChatID {
-            // Kept by another member: Settings name her, and the team edits them.
-            return ChatSettings(name: "plans", workingFolders: [], canEdit: true, owner: "Ana Silva", fixedName: true)
-        }
         if chatId == conciergeChatID {
             return ChatSettings(name: "Main chat", workingFolders: [])
         }

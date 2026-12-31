@@ -32,8 +32,8 @@ struct TopicChatScreen: View {
     @State private var startingVoice = false
     /// Taps on the header's phone, which the composer answers.
     @State private var callRequests = 0
-    /// Settings from the header, while its sheet is up.
-    @State private var settings: ChatSettingsRequest?
+    /// The chat's working folders, while their list is up.
+    @State private var showsFolders = false
     /// Rename from the header, while its alert is asked for.
     @State private var renaming: TopicRenameRequest?
     /// A new name is on its way to the server.
@@ -84,11 +84,6 @@ struct TopicChatScreen: View {
                     onMenu()
                 },
                 onAgent: { onAgent(chatId, $0) },
-                onSettings: {
-                    guard let chatId else { return }
-                    composerFocused = false
-                    settings = ChatSettingsRequest(chatId: chatId, appMain: workspace.topicChat(chatId)?.appMain == true, connection: workspace.topicChat(chatId)?.connection)
-                },
                 onPin: { pinned in
                     guard let chatId else { return }
                     Task { await workspace.pinTopic(chatId, pinned: pinned) }
@@ -125,8 +120,8 @@ struct TopicChatScreen: View {
         }
         // Reply brings the keyboard up.
         .onChange(of: store?.replies) { composerFocused = true }
-        .sheet(item: $settings) { asked in
-            ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, appMain: asked.appMain, connection: asked.connection)
+        .sheet(isPresented: $showsFolders) {
+            if let store { WorkingFoldersSheet(workspace: workspace, folders: store.folders) }
         }
         .askRomeCard(connection == nil ? store : nil)
         .environment(\.sharesMessages, connection == nil)
@@ -170,7 +165,10 @@ struct TopicChatScreen: View {
                 if let connection, !archived {
                     ConnectionChatNote(connection: connection)
                 } else if !archived {
-                    TopicComposer(workspace: workspace, chatId: chatId, store: store, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false, hasComments: !(store?.comments.isEmpty ?? true), newChat: chatId == nil ? NewChatConversation(draft: draftKey, make: startForVoice) : nil, callRequests: callRequests) { send() }
+                    TopicComposer(workspace: workspace, chatId: chatId, store: store, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false, hasComments: !(store?.comments.isEmpty ?? true), newChat: chatId == nil ? NewChatConversation(draft: draftKey, make: startForVoice) : nil, callRequests: callRequests, onFolders: {
+                        composerFocused = false
+                        showsFolders = true
+                    }) { send() }
                 }
             }
             .shareModeComposer(store?.share)
@@ -385,6 +383,7 @@ private struct TopicComposer: View {
     var newChat: NewChatConversation? = nil
     /// `Composer.callRequests`.
     let callRequests: Int
+    let onFolders: () -> Void
     let onSend: () -> Void
     @Environment(\.visibleChat) private var visibleChat
     @Environment(\.offScreen) private var offScreen
@@ -397,7 +396,7 @@ private struct TopicComposer: View {
         let chat = chatId.flatMap(workspace.topics.chat)
         // Only "Message in <name>" is fitted.
         let name = inThread ? nil : TopicChatsStore.composerName(chat)
-        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, stopVisible: (store?.running ?? false) && (store?.visibleTurn ?? false), stopping: store?.stopping ?? false, focused: $focused, attachments: attachments, model: store.map { ChatModel(options: workspace.modelOptions, store: $0) }, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, hasComments: hasComments, voiceWords: store, call: workspace.voiceConversation, callRequests: callRequests, newChat: newChat, onSend: onSend, onStop: { store?.stopTurn() })
+        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, stopVisible: (store?.running ?? false) && (store?.visibleTurn ?? false), stopping: store?.stopping ?? false, focused: $focused, attachments: attachments, model: store.map { ChatModel(options: workspace.modelOptions, store: $0) }, folders: store?.folders, onFolders: onFolders, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, hasComments: hasComments, voiceWords: store, call: workspace.voiceConversation, callRequests: callRequests, newChat: newChat, onSend: onSend, onStop: { store?.stopTurn() })
     }
 }
 
@@ -411,8 +410,6 @@ private struct TopicChatHeader: View {
     let onMenu: () -> Void
     /// The Agent page for this chat, on a tab or as it was last.
     let onAgent: (AgentTab?) -> Void
-    /// Settings: the chat's name, working folders and instructions.
-    let onSettings: () -> Void
     /// Pin (true) or unpin (false).
     let onPin: (Bool) -> Void
     /// Rename, for the chat as it is named now.
@@ -461,8 +458,7 @@ private struct TopicChatHeader: View {
                 let store = workspace.topicStore(id)
                 return store.threadFocus == nil ? nil : { store.closeThread() }
             },
-            // A blank chat has nothing to set, pin, rename, archive or delete yet.
-            onSettings: menu.has(.settings) ? onSettings : nil,
+            // A blank chat has nothing to pin, rename, archive or delete yet.
             pinned: menu.has(.pin) && (chatId.map(workspace.topics.isPinned) ?? false),
             onPin: menu.has(.pin) ? onPin : nil,
             onRename: rename,
@@ -487,28 +483,26 @@ private struct TopicChatHeader: View {
 
 /// What a topic chat's header "…" and its row's menu in the drawer offer for
 /// the chat itself, besides Share: a blank chat nothing yet; an archived one,
-/// as on the web, only Unarchive and Delete, since it is set up and pinned
-/// once it is back; an app's main chat, which the server never deletes, no
+/// as on the web, only Unarchive and Delete, since it is pinned once it is
+/// back; an app's main chat, which the server never deletes, no
 /// Delete; a chat on a connection, which stays while its platform has it,
-/// only Settings and Pin. Rename is there for a chat whose name is its
-/// owner's to change. A row's menu has no Settings.
+/// only Pin. Rename is there for a chat whose name is its owner's to change.
 struct TopicHeaderMenu: Equatable {
-    enum Item: Hashable, CaseIterable { case settings, pin, rename, archive, unarchive, delete }
+    enum Item: Hashable, CaseIterable { case pin, rename, archive, unarchive, delete }
 
     let items: [Item]
 
-    init(blank: Bool, archived: Bool, appMain: Bool = false, onConnection: Bool = false, row: Bool = false) {
-        let settings: [Item] = row ? [] : [.settings]
+    init(blank: Bool, archived: Bool, appMain: Bool = false, onConnection: Bool = false) {
         if blank {
             items = []
         } else if archived {
             items = appMain ? [.unarchive] : [.unarchive, .delete]
         } else if onConnection {
-            items = settings + [.pin]
+            items = [.pin]
         } else if appMain {
-            items = settings + [.pin, .archive]
+            items = [.pin, .archive]
         } else {
-            items = settings + [.pin, .rename, .archive, .delete]
+            items = [.pin, .rename, .archive, .delete]
         }
     }
 

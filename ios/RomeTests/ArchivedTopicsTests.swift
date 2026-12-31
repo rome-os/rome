@@ -248,21 +248,18 @@ import Testing
     /// Agent's status stay as in any topic chat.
     @Test func anArchivedChatsMenuOffersUnarchiveAndDelete() {
         #expect(TopicHeaderMenu(blank: false, archived: true).items == [.unarchive, .delete])
-        #expect(TopicHeaderMenu(blank: false, archived: false).items == [.settings, .pin, .rename, .archive, .delete])
+        #expect(TopicHeaderMenu(blank: false, archived: false).items == [.pin, .rename, .archive, .delete])
         #expect(TopicHeaderMenu(blank: true, archived: false).items.isEmpty)
         // An app's main chat is archived as any topic chat, and never deleted.
-        #expect(TopicHeaderMenu(blank: false, archived: false, appMain: true).items == [.settings, .pin, .archive])
+        #expect(TopicHeaderMenu(blank: false, archived: false, appMain: true).items == [.pin, .archive])
         #expect(TopicHeaderMenu(blank: false, archived: true, appMain: true).items == [.unarchive])
     }
 
-    /// As on the web, a row's menu has no Settings, and offers Rename only
-    /// where the chat's name is its owner's to change.
-    @Test func aRowsMenuOffersRenameWhereTheNameCanChange() {
-        #expect(TopicHeaderMenu(blank: false, archived: false, row: true).items == [.pin, .rename, .archive, .delete])
-        #expect(!TopicHeaderMenu(blank: false, archived: true, row: true).has(.rename))
-        #expect(TopicHeaderMenu(blank: false, archived: false, appMain: true, row: true).items == [.pin, .archive])
-        #expect(TopicHeaderMenu(blank: false, archived: true, appMain: true, row: true).items == [.unarchive])
-        #expect(TopicHeaderMenu(blank: false, archived: false, onConnection: true, row: true).items == [.pin])
+    /// Rename is there only where the chat's name is its owner's to change.
+    @Test func theMenuOffersRenameWhereTheNameCanChange() {
+        #expect(!TopicHeaderMenu(blank: false, archived: true).has(.rename))
+        #expect(!TopicHeaderMenu(blank: false, archived: false, appMain: true).has(.rename))
+        #expect(!TopicHeaderMenu(blank: false, archived: false, onConnection: true).has(.rename))
     }
 
     /// The server marks an app's main chat, whose menus then offer no
