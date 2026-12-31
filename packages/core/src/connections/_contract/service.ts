@@ -1,5 +1,4 @@
 // The contract the connection layer declares and every service implements.
-import type { FinishesOn } from "@rome/api-types/connection-kinds";
 import type { Effect, Scope } from "effect";
 import type { CredentialRejected, NotTakenBack, RenewalUnavailable } from "../errors.js";
 import type { ServiceClient as Today, ServiceEventType, ServiceTool } from "../service-adapter.js";
@@ -10,12 +9,8 @@ export interface Service {
   /** Leads the name of its tools, `gmail:send`. Never changes: routines store it. */
   readonly id: string;
   readonly name: string;
-  /** Its sign-in goes through Rome Cloud. The connection layer knows whether Rome is linked to it. */
-  readonly needsRomeCloud?: boolean;
-  /** Where the sign-in can be finished, when not everywhere. */
-  readonly finishesOn?: FinishesOn;
 
-  /** Has a person give Rome access to one account. */
+  /** Has a person give Rome access to one account. It fails with a message the person reads. */
   signIn(
     person: Person,
     on: SignIn,
@@ -31,9 +26,7 @@ export interface Service {
   readonly tools?: readonly ServiceTool[];
   /** What can happen in an account. */
   readonly events?: readonly EventType[];
-  /** Whether what the person allowed lets Rome read the mail, with the client's `pull`. */
-  readonly pulls?: { granted(scopes: readonly string[]): boolean };
-  /** Opens the service for one account, for its calls, its mail and its events. A renewed
+  /** Opens the service for one account, for its calls and its events. A renewed
    *  credential takes another client. While the account is broken only `followEvents` is used,
    *  and tells what the service sends by itself. Absent for an app that is only talked through. */
   open?(account: Held): ServiceClient;
@@ -100,5 +93,6 @@ export interface EventType extends ServiceEventType {
   isOf?(data: Readonly<Record<string, unknown>>, args: Record<string, unknown>): boolean;
 }
 
-/** Today's client, where a service without events leaves out `followEvents`. */
-export type ServiceClient = Omit<Today, "followEvents"> & Partial<Pick<Today, "followEvents">>;
+/** Today's client without `pull`, which `reading.ts` declares. A service without events leaves out
+ *  `followEvents`. */
+export type ServiceClient = Omit<Today, "pull" | "followEvents"> & Partial<Pick<Today, "followEvents">>;

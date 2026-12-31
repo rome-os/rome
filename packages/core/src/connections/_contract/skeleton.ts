@@ -6,15 +6,12 @@ import type { Held as Account, Person, Service, ServiceClient } from "./service.
 interface Held extends Account { broken: boolean; tools?: Account["tools"]; address?: string; service: Service; client?: ServiceClient }
 export class Layer {
   held: Held[] = []; #n = 0;
-  constructor(readonly services: Service[], readonly romeCloud: () => string | null = () => null) {}
-  /** Why nobody can sign in now. */
-  why = (s: Service) => (s.needsRomeCloud ? this.romeCloud() : null);
+  constructor(readonly services: Service[]) {}
   list = () => this.held.map((h) => ({ service: h.service.id, account: h.account.name, state: h.broken ? "needs_reconnect" : "working" }));
-  canAdd(id: string) { const s = this.#s(id); const own = this.held.filter((h) => h.service === s); return !this.why(s) && !own.some((h) => h.noSignIn); }
+  canAdd(id: string) { const s = this.#s(id); const own = this.held.filter((h) => h.service === s); return !own.some((h) => h.noSignIn); }
   #s = (id: string) => this.services.find((s) => s.id === id)!;
   async connect(id: string, person: Person, on: { again?: string; address?: string } = {}) {
     const service = this.#s(id);
-    const why = this.why(service); if (why) throw new Error(why);
     if (!on.again && !this.canAdd(id)) throw new Error("there is one already");
     const again = this.held.find((h) => h.connection === on.again);
     const address = on.address ?? again?.address;

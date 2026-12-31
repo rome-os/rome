@@ -74,9 +74,9 @@ describe("jobs over the contract", () => {
     const l = new Layer([{ ...s, signIn: (p, on) => { later = () => on.held().length; counts.push(later()); return s.signIn(p, on); } }]);
     await l.connect("gmail", person); expect([...counts, later()]).toEqual([0, 1]);
   });
-  it("says why a reconnect cannot start", async () => {
-    const { s } = mail([]); let why: string | null = null; const l = new Layer([{ ...s, needsRomeCloud: true }], () => why); const id = await l.connect("gmail", person);
-    why = "not linked"; await expect(l.connect("gmail", person, { again: id })).rejects.toThrow("not linked");
+  it("leaves a broken account as it was when its sign-in cannot start", async () => {
+    const { s } = mail([]); let linked = true; const l = new Layer([{ ...s, signIn: (p, on) => (linked ? s.signIn(p, on) : Effect.fail(new Error("not linked"))) }]); const id = await l.connect("gmail", person);
+    linked = false; l.held[0]!.broken = true; await expect(l.connect("gmail", person, { again: id })).rejects.toThrow("not linked"); expect(l.list()).toEqual([{ service: "gmail", account: "yu@acme.com", state: "needs_reconnect" }]);
   });
   it("knows an older Notion account again, and keeps another workspace apart", async () => {
     const now = { lasting: "acme:yu", botId: "b1", name: "Acme (yu)" }; const { s } = mail([]);

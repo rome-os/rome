@@ -36,21 +36,24 @@ Out of scope: which chat rules an app offers, the pages, Composio.
 
 What a sign-in gives is one value, `Access`. The connection layer keeps it and hands it back whole, with the connection's id and whether it is broken (`Held`), so a service gets all it knew of the account each time.
 
-One client serves an account's calls, mail and events, as today: Gmail's reads in the background hold off by the use the same client sees. A client keeps the list of tools it reads.
+One client serves an account's calls and events. Gmail's reads in the background hold off by the use of the whole account, so its calls, events and reading share one mailbox inside Gmail's own code. A client keeps the list of tools it reads.
 
 Signing in to Rome with GitHub also gives access, without a page of a sign-in. Its provider turns that handoff into an `Access`, and the connection layer saves it through the same function that ends each `signIn`.
 
-The messaging layer's contract is today's `MessagingAdapter` (`messaging/adapter.ts`) with two facts added that the layer needs of every app: `platform(access)`, and `whose: "rome" | "person"`, whether the account is Rome's own bot or the person's. Its client's `status` says two things more: the name a mention of the account shows, and for LINE the settings to check and the chat link, not shown while its sign-in is broken. Mail reading (`pull`) stays a part of the client. Registration is `register(service, { savedAs?, messaging? })`.
+The messaging layer's contract is today's `MessagingAdapter` (`messaging/adapter.ts`) with two facts added that the layer needs of every app: `platform(access)`, and `whose: "rome" | "person"`, whether the account is Rome's own bot or the person's. Its client's `status` says two things more: the name a mention of the account shows, and for LINE the settings to check and the chat link, not shown while its sign-in is broken. Reading what an account holds is a third contract, declared by its readers (`reading.ts`): the Concierge's brief, the mail search and Dream. Registration is `register(service, { savedAs?, messaging?, reading? })`. A service with `reading` has accounts that can be read, also one whose sign-in is broken.
+
+## Rule
+
+A member belongs in `Service` only when it means something for any service. What is true of a few goes to whoever uses it: the list's table, or a contract that its reader declares.
 
 ## Where each field of today goes
 
 | Today | Then |
 |---|---|
 | connectionKind, serviceId | `id`. The name a connection is saved under goes to the registration (`savedAs`), where it is not `id`. No saved data is renamed. GitHub's two ways stay two entries with one `id` |
-| label, finishesOn | `name`, `finishesOn` |
-| needsRomeCloud | stays: the service says that it needs Rome Cloud, the connection layer whether Rome is linked and in which words |
+| label | `name` |
 | romesOwnAccount, added.open | `Access.noSignIn`: both say that nobody signs in to the account, so there is one. The migration sets it on the stored accounts of Email, Agents and Rome's Discord app |
-| deprecated, unlisted, the SHOW_* settings, LINE's trial gate | what this Rome offers and lists: one table beside `GET /connections`, not a fact of the service. Nothing changes for users |
+| needsRomeCloud, finishesOn, deprecated, unlisted, the SHOW_* settings, LINE's trial gate | what the list shows of a service: one table beside `GET /connections`, by service id. The connection layer reads none of it. A sign-in that needs Rome Cloud fails by itself with the reason, so a caller that skips the table is stopped too. Nothing changes for users |
 | adapter or auth, onDisconnect | `signIn`, `renew`, `revoke`, `tools`, `events`, `open` |
 | address | `Held.address`, only for an address the person gave. Shopify's is its account's id |
 | reviveProfile, accountIdOf, accountText, profile | `Access.account`, read once at the sign-in and stored. It keeps handle and email apart, as pages and apps read them |
@@ -66,7 +69,7 @@ The messaging layer's contract is today's `MessagingAdapter` (`messaging/adapter
 | oldCalls | the saved routines are rewritten once, by the migration |
 | grant | goes, with the App path that names it |
 | `ServiceAdapter.isOf` (rome #4361) | `EventType.isOf`, beside the arguments it judges |
-| `ServiceAdapter.pulls` | `pulls` |
+| `ServiceAdapter.pulls`, `ServiceClient.pull` | `Reading.open`, which answers null when the person did not allow it |
 | capabilities | `messaging` of the registration. The old Discord bot's `actor` goes with the bot (#3988), before this |
 | The words of `about`, agentSummary | stay in a table, which the page and the agents' header ask. The connection layer asks nothing of them |
 
