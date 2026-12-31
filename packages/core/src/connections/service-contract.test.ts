@@ -22,7 +22,6 @@ const CONTRACT = {
     added: true,
     finishesOn: true,
     needsRomeCloud: true,
-    romesOwnAccount: true,
     accountIdOf: true,
     knowsAgain: true,
     accountText: true,
@@ -31,7 +30,7 @@ const CONTRACT = {
     address: true,
     auth: true,
   } satisfies Members<ConnectionDescriptor>,
-  "ConnectionDescriptor.added": { host: true, lets: true, open: true } satisfies Members<
+  "ConnectionDescriptor.added": { host: true, lets: true } satisfies Members<
     NonNullable<ConnectionDescriptor["added"]>
   >,
   AuthScheme: { setup: true, renew: true } satisfies Members<AuthScheme>,
@@ -53,6 +52,7 @@ const CONTRACT = {
   SetupGrant: {
     credential: true,
     profile: true,
+    noSignIn: true,
     added: true,
     summary: true,
   } satisfies Members<SetupGrant>,

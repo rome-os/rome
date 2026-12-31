@@ -126,6 +126,9 @@ export interface SetupGrant {
   /** The non-secret grant outcome written in the same update as the
    *  credential. Omit when there is no identity to record. */
   profile?: ProfileRecord;
+  /** Nobody signs in to the account: it is Rome's own, as its mail address, or the
+   *  service has no sign-in. So Rome holds no second one. */
+  noSignIn?: true;
   /** What Rome keeps of a service the person added, written in the same
    *  transaction as the credential. */
   added?: {

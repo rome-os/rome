@@ -488,7 +488,7 @@ describe("GET /connections", () => {
     const telegram = makePasteTalkWithProfile();
     const romes = makeBotAll();
     registry.register(telegram.descriptor, telegram);
-    registry.register({ ...romes.descriptor, romesOwnAccount: true }, romes);
+    registry.register(romes.descriptor, romes);
     const connects = async () => {
       const { kinds } = await (await makeApp(registry).request("/connections")).json();
       return Object.fromEntries(
@@ -502,7 +502,9 @@ describe("GET /connections", () => {
     expect(await connects()).toEqual(both);
 
     await registry.giveGrant("fake-telegram", undefined, telegram.validCredential());
-    await registry.giveGrant("fake-discord", undefined, romes.botCredential());
+    await registry.giveGrant("fake-discord", undefined, romes.botCredential(), undefined, {
+      noSignIn: true,
+    });
 
     expect(await connects()).toEqual({ ...both, "fake-discord": null });
   });

@@ -171,6 +171,7 @@ export function makeAgentsSetup(client: AgentMessagingClient): SetupFn {
     return {
       credential: { material: {}, expiresAt: "never" },
       profile,
+      noSignIn: true,
       summary: {
         title: "Agents connected",
         body: [
@@ -330,7 +331,6 @@ export function makeAgentsDescriptor(client: AgentMessagingClient): ConnectionDe
   return {
     connectionKind: AGENTS_KIND,
     needsRomeCloud: true,
-    romesOwnAccount: true,
     label: "Agents",
     agentSummary: "Messages between Rome and the guardian's other agents, through Rome Cloud.",
     reviveProfile: (record) => reviveAgentsProfile(record),

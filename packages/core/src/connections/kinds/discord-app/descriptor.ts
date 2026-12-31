@@ -170,6 +170,7 @@ export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
         botId: connected.botId,
         botUsername: connected.botUsername,
       }),
+      noSignIn: true,
       summary: {
         title: "Discord connected",
         body: ["Add Rome to a server you manage, then mention it there."],
@@ -182,7 +183,6 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
   return {
     connectionKind: DISCORD_APP_KIND,
     needsRomeCloud: true,
-    romesOwnAccount: true,
     label: "Discord",
     agentSummary:
       "Reads channels and sends messages as Rome's own bot, only in the servers and direct messages it is in.",

@@ -19,7 +19,7 @@ import { SetupManager } from "../../connections/setup/manager.js";
 import type { SetupFn, SetupState } from "../../connections/setup/types.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
-import { makePasteTalk } from "../../connections/test-fixtures.js";
+import { makePasteTalk, signsIn } from "../../connections/test-fixtures.js";
 import {
   createFeishuDescriptor,
   type FeishuPendingMaterial,
@@ -1136,7 +1136,7 @@ describe("POST /connections/:idOrKind/start", () => {
 
   it("refuses a second connection of a kind whose account is Rome's own", async () => {
     const { app, registry } = harness();
-    registry.getDescriptor("fake-telegram")!.romesOwnAccount = true;
+    signsIn(registry.getDescriptor("fake-telegram")!, false);
     const first = await start(app);
     await submitInput(app, first.json.cid, "good");
     const { res, json } = await startAt(app, "fake-telegram");

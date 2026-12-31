@@ -551,14 +551,11 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     const kinds = [
       ...kindEntries(connections, {
         offers: (kind) => {
-          const { added, romesOwnAccount } = registry.getDescriptor(kind) ?? {};
-          const has = connections.some(
-            (view) => view.connectionKind === kind && view.state !== null,
-          );
-          if (romesOwnAccount && has) return false;
-          if (!added) return offersKind(registry, kind);
+          const held = registry.find(kind).filter((each) => each.state() !== null);
+          if (held[0]?.noSignIn) return false;
+          if (!registry.getDescriptor(kind)?.added) return offersKind(registry, kind);
           // One that is being disconnected takes no other account.
-          return addsByUrl && has && !added.open;
+          return addsByUrl && held.length > 0;
         },
         finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
       }).filter((entry) => !isUnlisted(entry.kind)),

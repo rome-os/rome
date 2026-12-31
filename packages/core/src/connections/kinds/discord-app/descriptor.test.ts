@@ -108,6 +108,7 @@ describe("Rome's Discord bot connection", () => {
       botUsername: "Rome",
     });
     expect(grant.profile).toEqual({ botId: "1", botUsername: "Rome" });
+    expect(grant.noSignIn).toBe(true);
   });
 
   it("says why it cannot connect yet, in the guardian's words", async () => {

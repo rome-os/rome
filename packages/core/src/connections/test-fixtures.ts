@@ -40,6 +40,7 @@ import type {
 } from "./types.js";
 import { DeliveryRefused } from "./types.js";
 import type { SetupContext, SetupFn, SetupGrant, SetupInteraction } from "./setup/types.js";
+import { accessOf } from "./access.js";
 import { guardianOnly, pasted } from "./schemes.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository } from "./repository.js";
@@ -619,6 +620,16 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
   });
 
   return { descriptor, actorFactory, userScheme, userCredential };
+}
+
+/** Has `descriptor` give access without a sign-in, as to an account of Rome's own, or with
+ *  one. */
+export function signsIn(descriptor: ConnectionDescriptor, does: boolean): void {
+  const access = descriptor.auth ?? descriptor.adapter;
+  const ask = accessOf(descriptor).requestAccess!;
+  const setup: SetupFn = (interact, ctx) =>
+    Effect.map(ask(interact, ctx), (given) => ({ ...given, noSignIn: does ? undefined : true }));
+  Object.assign(access, descriptor.auth ? { setup } : { requestAccess: setup });
 }
 
 // Descriptor: copiedGrant (github-like OAuth provider)

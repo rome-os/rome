@@ -103,6 +103,8 @@ export interface GiveGrantOptions {
    *  first one. Only read when no connection id is addressed. A kind that
    *  holds one account takes none while it holds a connection. */
   newConnection?: boolean;
+  /** Nobody signs in to the account (`GrantValue.noSignIn`). */
+  noSignIn?: true;
   /** The grant comes from signing in to Rome. A sign-in never disturbs a
    *  connection (docs/adrs/sign-in-links-separate-from-provider-connections.md),
    *  so one that reaches another account grants nothing and leaves the
@@ -648,14 +650,14 @@ export class ConnectionRegistry {
     this.clientChanged(conn.id);
   }
 
-  /** The connection that keeps `connectionKind` from taking a new one: any
-   *  it holds, one being disconnected included, when the kind's account is
-   *  Rome's own. */
+  /** The connection that keeps `connectionKind` from taking a new one: its first,
+   *  when nobody signs in to that account, one being disconnected included. Where
+   *  the first was signed in to, so can the next be. */
   private holding(connectionKind: string): ConnectionImpl | undefined {
-    if (this.descriptors.get(connectionKind)?.descriptor.romesOwnAccount !== true) return undefined;
-    return (this.find(connectionKind) as ConnectionImpl[]).find(
+    const first = (this.find(connectionKind) as ConnectionImpl[]).find(
       (conn) => conn.phase !== "unauthorized",
     );
+    return first?.noSignIn ? first : undefined;
   }
 
   /** The Connection a placeholder grant fills: the connection kind's own, unless
@@ -714,7 +716,7 @@ export class ConnectionRegistry {
     // A grant whose account is unknown may belong to any account of the kind, or
     // be one more. Only a connection addressed by id whose own
     // account is unknown too can take it.
-    if (registered?.descriptor.accountIdOf && !registered.descriptor.romesOwnAccount && !reaches) {
+    if (registered?.descriptor.accountIdOf && !opts.noSignIn && !reaches) {
       const connected = (this.find(connectionKind) as ConnectionImpl[]).find(
         (other) => other.phase !== "unauthorized",
       );
@@ -741,7 +743,7 @@ export class ConnectionRegistry {
         if (known) conn = known;
         else if (conn && held) {
           if (opts.signIn) return conn;
-          if (descriptor.romesOwnAccount) {
+          if (conn.noSignIn) {
             throw new Error(
               `${label(connectionKind)} is connected to another account. Disconnect it in Settings → Connections first, then connect this account.`,
             );
@@ -760,14 +762,10 @@ export class ConnectionRegistry {
       await this.refuseAccountHeldElsewhere(registered.descriptor, id, reaches);
     }
     const createdAt = this.clock();
-    const grantValue = givenGrant(
-      this.now(),
-      credential,
-      crypto.randomUUID(),
-      profile,
-      account,
-      reaches,
-    );
+    const grantValue: GrantValue = {
+      ...givenGrant(this.now(), credential, crypto.randomUUID(), profile, account, reaches),
+      ...(opts.noSignIn && { noSignIn: true }),
+    };
     const record: ConnectionRecord = conn?.record ?? {
       id,
       connectionKind,
@@ -1055,6 +1053,7 @@ class ConnectionImpl implements Connection {
   profile: ProfileRecord = {};
   account: Account | undefined;
   scopes: readonly string[] | undefined;
+  noSignIn: true | undefined;
   /** Those waiting for the disconnect running to be deleted. */
   private ending: Waiters<DisconnectOutcome> | undefined;
   /** How many times the disconnect running has started. */
@@ -1131,6 +1130,7 @@ class ConnectionImpl implements Connection {
     this.profile = rec.profile ?? {};
     this.account = rec.account;
     this.scopes = rec.credential?.scopes;
+    this.noSignIn = rec.noSignIn;
     if (rec.state === "authorized" && rec.credential) {
       // An expired credential loads as it is: load reads only the store, and
       // the renewal pass that starts at boot renews it.
@@ -1234,6 +1234,7 @@ class ConnectionImpl implements Connection {
           this.profile = grant.profile ?? {};
           this.account = grant.account;
           this.scopes = credential.scopes;
+          this.noSignIn = grant.noSignIn;
         },
       },
     );
