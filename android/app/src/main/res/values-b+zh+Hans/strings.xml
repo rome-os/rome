@@ -895,10 +895,11 @@
     <string name="voice_conversation_in_progress">语音对话进行中</string>
     <string name="voice_conversation_connecting">正在接通</string>
     <string name="voice_conversation_reconnecting">重连中</string>
-    <string name="voice_conversation_hang_up">结束</string>
+    <string name="voice_conversation_allow_microphone">允许使用麦克风</string>
     <string name="voice_conversation_fold">收起</string>
     <string name="voice_conversation_show">展开</string>
     <string name="voice_conversation_muted">已静音</string>
+    <string name="voice_conversation_muted_at">已静音 · %1$s</string>
     <string name="voice_conversation_unavailable">现在用不了语音对话</string>
     <string name="voice_conversation_listening_failed">Rome 听不到，语音对话已结束</string>
     <string name="voice_conversation_speaking_failed">Rome 说不出来，语音对话已结束</string>

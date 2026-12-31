@@ -1,6 +1,8 @@
 package cc.romeos.mobile.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
 import android.os.Looper
 import android.view.View
 import androidx.activity.ComponentActivity
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -67,6 +70,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
+import org.robolectric.util.ReflectionHelpers
 
 /** The phone in a chat's header, which the message field answers, and the card it opens. */
 @RunWith(RobolectricTestRunner::class)
@@ -164,7 +168,18 @@ class CallButtonTest {
         frames()
     }
 
+    /** Past what counts as the second tap of a double tap. */
+    private fun later() = ShadowSystemClock.advanceBy(Duration.ofMillis(SendPlace.DOUBLE_TAP_MS))
+
+    /** A tap on the name in the open card. */
+    private fun fold() {
+        later()
+        compose.onNodeWithTag("voice-conversation-fold").performSemanticsAction(SemanticsActions.OnClick)
+        frames()
+    }
+
     private lateinit var view: View
+    private lateinit var activity: ComponentActivity
     private var shown by mutableStateOf(true)
 
     private fun keyboard(up: Boolean) {
@@ -187,7 +202,8 @@ class CallButtonTest {
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
             waitFor { space.current.value?.state?.value?.loaded == true && space.voiceConversation.value && space.voiceInput.value }
             val store = space.current.value!!
-            host.get().setContent {
+            activity = host.get()
+            activity.setContent {
                 view = LocalView.current
                 if (shown) RomeTheme {
                     ChatScreen(store, space, header = { modifier, onCloseThread, onShare, onCall ->
@@ -247,16 +263,18 @@ class CallButtonTest {
     @Test fun theHeaderHoldsTheCallAndTheFieldNone() = inChat { space ->
         call(space)
         item("End the voice conversation").assertIsDisplayed()
-        compose.onNodeWithText("00:00", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("0:00", useUnmergedTree = true).assertIsDisplayed()
         // The header's buttons stay in use beside the card.
         item("Open menu").assertIsDisplayed()
         item("More options").assertIsDisplayed()
         tap("Mute")
         assertTrue(space.calls!!.call.value.muted)
         item("Unmute").assertIsDisplayed()
-        tap("Fold the call")
+        compose.onNodeWithText("Muted · 0:00", useUnmergedTree = true).assertIsDisplayed()
+        fold()
         compose.onNodeWithText("Muted", useUnmergedTree = true).assertIsDisplayed()
         item("Unmute").assertDoesNotExist()
+        later()
         tap("Show the call")
         assertFalse(space.calls.call.value.folded)
         tap("Unmute")
@@ -267,12 +285,54 @@ class CallButtonTest {
         item("Rome").assertIsDisplayed()
     }
 
+    /** The guardian's answer to the system's question about [permission]. */
+    private fun answer(permission: String, granted: Boolean) {
+        val asked = shadowOf(activity).lastRequestedPermission
+        assertEquals(listOf(permission), asked.requestedPermissions.toList())
+        val app = shadowOf(RuntimeEnvironment.getApplication())
+        if (granted) app.grantPermissions(permission)
+        val result = if (granted) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED
+        // As the system does before it hands the answer over; otherwise the next question is refused.
+        ReflectionHelpers.setField(Activity::class.java, activity, "mHasCurrentPermissionsRequest", false)
+        @Suppress("DEPRECATION")
+        activity.onRequestPermissionsResult(asked.requestCode, asked.requestedPermissions, intArrayOf(result))
+        frames()
+    }
+
+    /** The first call: the system asks for the microphone, then for the notification. */
+    @Test fun theCardShowsWhileTheSystemAsksForTheMicrophone() = inChat { space ->
+        shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+        tap("Voice conversation")
+        compose.onNodeWithText("Allow microphone", useUnmergedTree = true).assertIsDisplayed()
+        item("Mute").assertIsNotEnabled()
+        assertTrue(sent(CONVERSATION).isEmpty())
+        answer(Manifest.permission.RECORD_AUDIO, granted = false)
+        assertFalse(space.calls!!.call.value.active)
+        compose.onNodeWithText("Microphone blocked", substring = true).assertIsDisplayed()
+        tap("Voice conversation")
+        compose.onNodeWithText("Microphone blocked", substring = true).assertDoesNotExist()
+        answer(Manifest.permission.RECORD_AUDIO, granted = true)
+        compose.onNodeWithText("Connecting", useUnmergedTree = true).assertIsDisplayed()
+        answer(Manifest.permission.POST_NOTIFICATIONS, granted = false)
+        waitFor { space.calls.call.value.startedAt != null }
+        item("Mute").assertIsEnabled()
+    }
+
+    @Test fun aCallEndedBeforeTheSystemsQuestionDoesNotStart() = inChat { space ->
+        shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        tap("Voice conversation")
+        tap("End the voice conversation")
+        answer(Manifest.permission.RECORD_AUDIO, granted = true)
+        assertFalse(space.calls!!.call.value.active)
+        assertTrue(sent(CONVERSATION).isEmpty())
+    }
+
     @Test fun aLostConnectionSaysSoOpenAndFolded() = inChat { space ->
         call(space)
         lose()
         waitFor { space.calls!!.call.value.connection == ConversationConnection.Reconnecting }
         compose.onNodeWithText("Reconnecting", useUnmergedTree = true).assertIsDisplayed()
-        tap("Fold the call")
+        fold()
         compose.onNodeWithText("Reconnecting", useUnmergedTree = true).assertIsDisplayed()
     }
 
@@ -283,6 +343,7 @@ class CallButtonTest {
         frames()
         assertTrue(space.calls!!.call.value.folded)
         field.assertIsFocused()
+        later()
         item("Show the call").performTouchInput { click() }
         frames()
         assertFalse(space.calls.call.value.folded)
@@ -308,7 +369,7 @@ class CallButtonTest {
 
     @Test fun aDoubleTapOnTheFoldButtonDoesNotHangUp() = inChat { space ->
         call(space)
-        tap("Fold the call")
+        fold()
         tap("End the voice conversation")
         assertTrue(space.calls!!.call.value.active)
         ShadowSystemClock.advanceBy(Duration.ofSeconds(1))

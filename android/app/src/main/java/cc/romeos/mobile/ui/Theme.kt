@@ -213,7 +213,7 @@ class SettingsColors(val page: Color, val card: Color, val fill: Color)
 @ReadOnlyComposable
 fun settingsColors(): SettingsColors = LocalRomeColors.current.settings
 
-/** Hold to talk's own colors: the field during a hold, and the arc's parts, gray at rest and bright under the finger. */
+/** Hold to talk's own colors: the field during a hold ([panel], a call card's bar too), and the arc's parts, gray at rest and bright under the finger. */
 @Immutable
 internal class HoldColors(
     val panel: Color,

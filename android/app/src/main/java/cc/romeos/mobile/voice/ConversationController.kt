@@ -149,6 +149,16 @@ class ConversationController internal constructor(
         started.start()
     }
 
+    /**
+     * The call is on its way in `chat` while the system asks the guardian for something first: its
+     * card shows, with nothing running yet. [start], [blocked] or [left] follows, or the guardian's End.
+     */
+    fun waits(chat: String, connection: ConversationConnection) {
+        if (conversation != null) return
+        noticeJob?.cancel()
+        _call.value = Call(chatId = chat, active = true, connection = connection)
+    }
+
     /** The guardian refused the microphone: `chat`'s field says so. */
     fun blocked(chat: String) {
         if (conversation == null) say(Call(chatId = chat), ConversationStop.MicrophoneBlocked)
@@ -156,12 +166,16 @@ class ConversationController internal constructor(
 
     /** The guardian's End, here or on the notification. */
     override fun end() {
-        conversation?.end()
+        conversation?.end() ?: stopWaiting()
+    }
+
+    private fun stopWaiting() {
+        if (conversation == null && _call.value.active) _call.value = Call(chatId = _call.value.chatId)
     }
 
     /** Folds the card into the header's avatar, or opens it again. */
     fun setFolded(folded: Boolean) {
-        if (conversation != null) _call.value = _call.value.copy(folded = folded)
+        if (_call.value.active) _call.value = _call.value.copy(folded = folded)
     }
 
     fun toggleMute() = setMuted(!_call.value.muted)
@@ -190,8 +204,9 @@ class ConversationController internal constructor(
         if (!now.active && now.chatId == chat) dismissNotice()
     }
 
-    /** `chat`'s field left the screen: a notice there that goes by itself goes now. */
+    /** `chat`'s field left the screen: a notice there that goes by itself goes now, and so does a call that still waits. */
     fun left(chat: String) {
+        if (_call.value.runsIn(chat)) stopWaiting()
         if (_call.value.notice?.withoutFault == true) edited(chat)
     }
 

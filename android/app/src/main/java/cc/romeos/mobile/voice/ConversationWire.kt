@@ -88,6 +88,8 @@ enum class ConversationState { Listening, Thinking, Speaking }
 
 /** How a voice conversation's call to Rome stands, as its card says it. */
 enum class ConversationConnection {
+    /** The guardian has not answered yet whether the phone may use the microphone. */
+    Asking,
     /** Rome has not answered yet. */
     Connecting,
     Connected,

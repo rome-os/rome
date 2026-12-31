@@ -40,6 +40,7 @@ import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.voice.Call
+import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,6 +56,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -153,13 +155,18 @@ class ChatHeaderTest {
             assertEquals(listOf("app"), done)
             now = Call(chatId = "habits", active = true)
             frames(1_000)
-            // The open card is no way to the app.
-            compose.onNodeWithContentDescription("Fold the call").assertIsDisplayed()
+            // The app's icon on the open card folds it, and is no way to the app. A double tap that opened the card leaves it open.
+            tapAvatar()
+            assertEquals(false, now?.folded)
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
             tapAvatar()
             assertEquals(listOf("app"), done)
-            compose.onNodeWithContentDescription("Fold the call").performTouchInput { click() }
+            assertEquals(true, now?.folded)
             // Still shrinking.
             frames(48)
+            tapAvatar()
+            assertEquals(true, now?.folded)
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
             tapAvatar()
             assertEquals(false, now?.folded)
             now = null
@@ -169,6 +176,26 @@ class ChatHeaderTest {
             tapAvatar()
             compose.onNodeWithContentDescription("Back").performTouchInput { click() }
             assertEquals(listOf("app", "app", "app", "back"), done)
+        }
+    }
+
+    /** The card's bar runs under the header's buttons, which stay in use beside the agent. */
+    @Config(qualifiers = "w320dp-h640dp")
+    @Test fun theHeadersButtonsTakeTapsBesideTheOpenCard() {
+        val done = mutableListOf<String>()
+        val call = Call(chatId = "a", active = true)
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            host.get().setContent {
+                RomeTheme {
+                    FloatingChatHeader("A name far too long for the card of a small phone", null, null, onMenu = { done += "menu" }, onAgent = {}, call = HeaderCall(call, { done += "fold" }, { done += "mute" }, { done += "end" }))
+                }
+            }
+            for (label in listOf("Open menu", "Mute", "End the voice conversation", "More options")) compose.onNodeWithContentDescription(label).performTouchInput { click() }
+            compose.onNodeWithContentDescription("Tasks").assertExists()
+            assertEquals(listOf("menu", "mute", "end"), done)
+            val fold = compose.onNodeWithTag("voice-conversation-fold").fetchSemanticsNode().boundsInRoot
+            assertTrue(fold.left >= compose.onNodeWithContentDescription("Mute").fetchSemanticsNode().boundsInRoot.right)
+            assertTrue(fold.right <= compose.onNodeWithContentDescription("End the voice conversation").fetchSemanticsNode().boundsInRoot.left)
         }
     }
 
@@ -207,11 +234,6 @@ class ChatHeaderTest {
     }
 
     private var at = Offset.Zero
-
-    @Test fun aCallsTimeHasMinutesAndSeconds() {
-        assertEquals("00:09", callTime(9_999))
-        assertEquals("29:59", callTime(1_799_000))
-    }
 
     @Test fun theRightHoldsThePhoneAndAMenuThatStartsWithTasks() {
         val taps = mutableListOf<Any>()

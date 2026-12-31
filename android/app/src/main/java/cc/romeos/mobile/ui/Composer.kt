@@ -122,6 +122,7 @@ import cc.romeos.mobile.chat.PickedFile
 import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.Upload
 import cc.romeos.mobile.chat.Workspace
+import cc.romeos.mobile.voice.ConversationConnection
 import cc.romeos.mobile.voice.Dictation
 import cc.romeos.mobile.voice.VoiceStop
 import coil3.compose.AsyncImage
@@ -363,22 +364,30 @@ internal fun Composer(
     DisposableEffect(store.sessionId) { onDispose { calls?.left(store.sessionId) } }
     // The microphone, then the notification the conversation shows outside the app. Refused, only
     // that notification is missing: the conversation still runs.
-    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { workspace.startConversation(store) }
+    // The guardian may have ended the call before the system's question came up.
+    val stillCalls = { calls?.call?.value?.runsIn(store.sessionId) == true }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (stillCalls()) workspace.startConversation(store) }
     val converse = {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || context.allows(Manifest.permission.POST_NOTIFICATIONS)) {
             workspace.startConversation(store)
         } else {
+            calls?.waits(store.sessionId, ConversationConnection.Connecting)
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
     val conversationMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) converse() else calls?.blocked(store.sessionId)
+        if (!granted) calls?.blocked(store.sessionId) else if (stillCalls()) converse()
     }
     val startConversation = {
         focusManager.clearFocus()
         notice = null
         hint = null
-        if (context.allows(Manifest.permission.RECORD_AUDIO)) converse() else conversationMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+        if (context.allows(Manifest.permission.RECORD_AUDIO)) {
+            converse()
+        } else {
+            calls?.waits(store.sessionId, ConversationConnection.Asking)
+            conversationMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
     // Voice input and the conversation would share the microphone: listening ends first, and the
     // conversation starts once its last words are in the field, which keeps them.
