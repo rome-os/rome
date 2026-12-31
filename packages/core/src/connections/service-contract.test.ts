@@ -5,34 +5,26 @@
 // where Rome decides it.
 
 import { expect, it } from "@rstest/core";
-import type { ServiceAdapter, ServiceClient } from "./service-adapter.js";
+import type { Service, ServiceClient } from "./service-adapter.js";
 import type { SetupGrant } from "./setup/types.js";
-import type { AuthScheme, ConnectionDescriptor } from "./types.js";
 
 /** Every member of `T`, each arm of a union included. */
 type Members<T> = Record<T extends unknown ? keyof T : never, true>;
 
 const CONTRACT = {
-  ConnectionDescriptor: {
-    connectionKind: true,
-    label: true,
+  Service: {
+    id: true,
+    name: true,
     agentSummary: true,
-    onDisconnect: true,
-    finishesOn: true,
     needsRomeCloud: true,
-    adapter: true,
-    serviceId: true,
-    auth: true,
-  } satisfies Members<ConnectionDescriptor>,
-  AuthScheme: { setup: true, renew: true } satisfies Members<AuthScheme>,
-  ServiceAdapter: {
-    requestAccess: true,
-    renewAccess: true,
-    revokeAccess: true,
+    finishesOn: true,
+    signIn: true,
+    renew: true,
+    revoke: true,
     tools: true,
     events: true,
-    createClient: true,
-  } satisfies Members<ServiceAdapter>,
+    open: true,
+  } satisfies Members<Service>,
   ServiceClient: {
     callTool: true,
     listTools: true,

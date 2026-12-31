@@ -24,7 +24,10 @@ export function connectionsWorld(db: DrizzleDb, cases: readonly AccountCase[] = 
   for (const each of cases) {
     const platform: Platform = { who: "first", refuses: false, takenBack: [] };
     platforms.set(each.kind, platform);
-    registry.register(each.descriptor(platform, registry), { messaging: each.messaging });
+    registry.register(each.descriptor(platform, registry), {
+      savedAs: each.kind,
+      messaging: each.messaging,
+    });
   }
   const setups = new SetupManager({ registry });
   const held = heldConnections(registry);

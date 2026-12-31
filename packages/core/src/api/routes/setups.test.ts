@@ -71,8 +71,7 @@ function harness() {
   openDbs.push(close);
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
   const fixture = makePasteTalk();
-  fixture.descriptor.connectionKind = "fake-telegram";
-  fixture.descriptor.auth.setup = setupFn;
+  fixture.descriptor.signIn = setupFn;
   registry.register(fixture.descriptor, fixture);
   const manager = new SetupManager({ registry, participant: ownAccountConnected() });
   const deps = {
@@ -109,9 +108,7 @@ describe("POST /connections/:id/grants/:name/setup", () => {
 
   it("starts a kind on trial by name only while its gate is on, and reconnects regardless", async () => {
     const { app, registry } = harness();
-    const line = makePasteTalk().descriptor;
-    line.connectionKind = "line";
-    line.auth.setup = setupFn;
+    const line = { ...makePasteTalk().descriptor, id: "line", signIn: setupFn };
     registry.register(line);
     try {
       expect((await start(app, "line")).res.status).toBe(404);
@@ -152,17 +149,6 @@ describe("POST /connections/:id/grants/:name/setup", () => {
     };
     expect(await listedTo("acct-a")).toEqual({ access: started.json.cid });
     expect(await listedTo("acct-b")).toEqual({});
-  });
-
-  it("404s when the kind declares no setup", async () => {
-    const { app, registry } = harness();
-    registry.register({ ...makePasteTalk().descriptor, connectionKind: "no-setup" });
-    const res = await app.request("/connections/no-setup/grants/access/setup", {
-      method: "POST",
-      headers: SAME_ORIGIN,
-      body: "{}",
-    });
-    expect(res.status).toBe(404);
   });
 
   it("starts whatever name of the grant a client kept", async () => {
@@ -533,21 +519,6 @@ describe("addressed-connection targeting (#3)", () => {
     await submitInput(app, json.cid, "good");
     const [account] = registry.find("fake-telegram");
     expect(account?.id).not.toBe(leftover.id);
-  });
-
-  it("leaves a leftover account alone when its kind has no setup", async () => {
-    const { app, registry } = harness();
-    registry.register({ ...makePasteTalk().descriptor, connectionKind: "no-setup" });
-    const leftover = await registry.connect("no-setup");
-
-    const res = await app.request(`/connections/${leftover.id}/grants/access/setup`, {
-      method: "POST",
-      headers: SAME_ORIGIN,
-      body: "{}",
-    });
-
-    expect(res.status).toBe(404);
-    expect(registry.find("no-setup").map((conn) => conn.id)).toEqual([leftover.id]);
   });
 });
 
@@ -1006,6 +977,7 @@ describe("return leg of Rome's GitHub App", () => {
         },
         NO_POSTED_EVENTS,
       ),
+      { savedAs: "github_app" },
     );
     const counts: (number | null)[] = [];
     let url: string | null = PAGE;
@@ -1066,9 +1038,8 @@ describe("return leg of a server Rome signs in to directly", () => {
   it("hands the waiting setup the code and issuer the browser came back with", async () => {
     const { app, registry } = harness();
     let returned: Record<string, string> | undefined;
-    const kind = makePasteTalk().descriptor;
-    kind.connectionKind = "fake-direct";
-    kind.auth.setup = (interact) =>
+    const kind = { ...makePasteTalk().descriptor, id: "fake-direct" };
+    kind.signIn = (interact) =>
       Effect.gen(function* () {
         returned = yield* interact.redirect("https://auth.example.com/authorize?state=st-direct");
         return yield* Effect.fail(new Error("Stops once it has the leg."));
@@ -1139,7 +1110,7 @@ describe("POST /connections/:idOrKind/start", () => {
 
   it("refuses a second connection of a kind whose account is Rome's own", async () => {
     const { app, registry } = harness();
-    signsIn(registry.getDescriptor("fake-telegram")!, false);
+    signsIn(registry.wholeService("fake-telegram")!, false);
     const first = await start(app);
     await submitInput(app, first.json.cid, "good");
     const { res, json } = await startAt(app, "fake-telegram");

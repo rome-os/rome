@@ -47,8 +47,9 @@ import { CredentialRejected, Disconnected } from "../../errors.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { askUntil } from "../../setup/ask-until.js";
+import type { Service } from "../../service-adapter.js";
 import type { SetupFn } from "../../setup/types.js";
-import type { Account, AuthScheme, ConnectionDescriptor, SecretRecord } from "../../types.js";
+import type { Account, SecretRecord } from "../../types.js";
 import { directoryCursorOffset, directoryPage } from "../../directory-page.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
@@ -62,18 +63,6 @@ function accountOf({ userId, username, displayName }: TelegramUserSettings): Acc
     name: handle ?? (displayName || LABEL),
     handle,
     displayName: displayName || undefined,
-  };
-}
-
-/**
- * A setup-driven session scheme: grant runs
- * the interactive phone-code + optional 2FA login coroutine attached in
- * `makeTelegramUserDescriptor`, whose terminal return is the single
- * ledger write. Only the guardian can renew a user session, by signing in again.
- */
-function telegramUserSession(): AuthScheme {
-  return {
-    renew: guardianOnly,
   };
 }
 
@@ -249,19 +238,17 @@ const refusalOr = (error: Error): Error =>
   isTelegramUserSessionRejected(error) ? new CredentialRejected({ cause: error }) : error;
 
 /** Build the Telegram-user descriptor. */
-export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): ConnectionDescriptor {
-  const session = telegramUserSession();
-  // The phone-code + optional 2FA login coroutine. Its terminal return
-  // is the single ledger write (credential material + account).
-  session.setup = makeTelegramUserSetup({ openLogin: deps.openLogin ?? openTelegramUserLogin });
+export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Service {
   return {
-    connectionKind: "telegram_user",
-    label: LABEL,
+    id: "telegram_user",
+    name: LABEL,
     needsRomeCloud: false,
     agentSummary: "Reads the guardian's own Telegram chats and groups, and sends messages as them.",
     // Finished on the dashboard: its setup asks for the app's id, a phone number and a login code in forms.
     finishesOn: "web",
-    auth: session,
+    signIn: makeTelegramUserSetup({ openLogin: deps.openLogin ?? openTelegramUserLogin }),
+    // Only the guardian can renew a session, by signing in again.
+    renew: guardianOnly,
   };
 }
 

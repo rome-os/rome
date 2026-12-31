@@ -10,7 +10,7 @@ import {
 } from "../http-call.js";
 import { githubGateway, sharedFollows } from "../github-app/gateway.js";
 import type { PostedEvents } from "../posted-events.js";
-import type { NoAnswer, ServiceAdapter } from "../service-adapter.js";
+import type { NoAnswer, Service } from "../service-adapter.js";
 import type { Credential } from "../types.js";
 import { GITHUB_EVENTS, keyOf, targetOf } from "./events.js";
 import { followGithub } from "./follow.js";
@@ -140,24 +140,26 @@ const askWith =
       ),
     );
 
+/** A token that never expires has nothing to renew with, so GitHub says whether it still works. */
+export const confirming =
+  (renew: Service["renew"]): Service["renew"] =>
+  (account) =>
+    account.credential.expiresAt === "never" && !account.credential.material.refreshToken
+      ? confirm(account.credential)
+      : renew(account);
+
 /** Both GitHub connections: the whole account, and by repository. Their tokens
  *  act for the same user. Only the second has a `gatewayUrl`, that of Rome's
  *  GitHub App. */
 export const github = (
-  access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
   posted: PostedEvents,
   gatewayUrl?: string,
-): ServiceAdapter => {
+): Pick<Service, "tools" | "events" | "open"> => {
   const shared = sharedFollows();
   return {
-    ...access,
-    renewAccess: (account) =>
-      account.credential.expiresAt === "never" && !account.credential.material.refreshToken
-        ? confirm(account.credential)
-        : access.renewAccess(account),
     tools,
-    events: () => GITHUB_EVENTS,
-    createClient(account) {
+    events: GITHUB_EVENTS,
+    open(account) {
       const api = apiOf(account.credential);
       return {
         callTool: callerOf(tools, api),

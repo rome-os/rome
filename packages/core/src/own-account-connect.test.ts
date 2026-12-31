@@ -59,7 +59,7 @@ describe("ownAccountConnected", () => {
     registry.register(
       {
         ...descriptor,
-        auth: { ...descriptor.auth, setup },
+        signIn: setup,
       },
       { messaging },
     );

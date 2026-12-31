@@ -177,7 +177,7 @@ describe("where the tools reach an app", () => {
     { kept: undefined, reached: "https://open.feishu.cn" },
   ])("credential $kept: $reached", ({ kept, reached }) => {
     const asked: string[] = [];
-    const { adapter } = createFeishuDescriptor({
+    const service = createFeishuDescriptor({
       chatSettings: {} as never,
       listAgents: () => [],
       requestAs: (to) => {
@@ -185,7 +185,7 @@ describe("where the tools reach an app", () => {
         return () => Effect.never;
       },
     });
-    adapter!.createClient(
+    service.open!(
       heldAccount({
         material: { appId: "cli_a", appSecret: "synthetic-only", ...(kept && { domain: kept }) },
         expiresAt: "never",
@@ -198,8 +198,8 @@ describe("where the tools reach an app", () => {
 describe("feishu descriptor shape", () => {
   it("declares its tools and a talker", () => {
     const desc = makeDescriptor(new FakeLarkChannel());
-    const tools = desc.adapter!.tools!;
-    expect(desc.connectionKind).toBe("feishu");
+    const tools = desc.tools!;
+    expect(desc.id).toBe("feishu");
     expect(tools.map((tool) => tool.name)).toEqual([
       "scopes.list",
       "document.read",
@@ -227,7 +227,7 @@ describe("feishu descriptor shape", () => {
   });
 
   it("describes its tools without another tool's name, which an app writes in another way", () => {
-    const tools = makeDescriptor(new FakeLarkChannel()).adapter!.tools!;
+    const tools = makeDescriptor(new FakeLarkChannel()).tools!;
     const said = tools.map(({ description, inputSchema }) =>
       JSON.stringify([description, inputSchema]),
     );

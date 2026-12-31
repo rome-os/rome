@@ -1,8 +1,10 @@
+import type { Service } from "../../connections/service-adapter.js";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId, InboundEvent } from "@rome-os/app-runtime";
 import type * as connections from "../../connections/messaging/message.js";
 import {
+  cannotSignIn,
   fakeService,
   legacyMessage,
   makeFakeActorFactory,
@@ -10,8 +12,7 @@ import {
 } from "../../connections/test-fixtures.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
-import { pasted } from "../../connections/schemes.js";
-import type { Connection, ConnectionDescriptor } from "../../connections/types.js";
+import type { Connection } from "../../connections/types.js";
 import { channels as channelRecords } from "../../db/schema.js";
 import { LinkedInStoreRepository } from "../../db/repositories/linkedin-store.js";
 import { WhatsAppStoreRepository } from "../../db/repositories/whatsapp-store.js";
@@ -55,7 +56,7 @@ function talkKind(
   activity: MessagingFeatures["working"] | null = null,
   directory: MessagingFeatures["chats"] | null = null,
 ): {
-  descriptor: ConnectionDescriptor;
+  descriptor: Service;
   messaging: MessagingAdapter;
   epochs: Array<{ deliver?: (m: connections.Message) => void }>;
 } {
@@ -86,10 +87,11 @@ function talkKind(
       },
     }),
     descriptor: {
-      connectionKind: service,
+      id: service,
+      name: service,
       agentSummary: "A service for tests.",
       needsRomeCloud: false,
-      auth: pasted(),
+      ...cannotSignIn,
     },
   };
 }
@@ -99,7 +101,7 @@ describe("channelList", () => {
   afterEach(() => testDb?.close());
 
   function setup(
-    kinds: Array<{ descriptor: ConnectionDescriptor; messaging?: MessagingAdapter }>,
+    kinds: Array<{ descriptor: Service; messaging?: MessagingAdapter }>,
     admit = async (_id: string, _service: string, inbound: ChannelMessage) =>
       inbound.senderId === "guardian",
     admission?: { admissionTimeoutMs?: number },
@@ -125,11 +127,12 @@ describe("channelList", () => {
   }
 
   it("gives every service with a Talk a channel, beside the read-backed ones", () => {
-    const actOnly: ConnectionDescriptor = {
-      connectionKind: "github",
+    const actOnly: Service = {
+      id: "github",
+      name: "github",
       agentSummary: "A service for tests.",
       needsRomeCloud: false,
-      ...fakeService(makeFakeActorFactory(), pasted()),
+      ...fakeService(makeFakeActorFactory(), cannotSignIn),
     };
     const { channels } = setup([
       talkKind("whatsapp"),

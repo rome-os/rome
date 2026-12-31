@@ -6,6 +6,7 @@
 //   Scenario 13 — a capability's own state
 //   Extra: remove(id) stops instances and cascades the connection's grants
 
+import type { Service } from "./service-adapter.js";
 import type { MessagingAdapter } from "./messaging/adapter.js";
 import { settled } from "./actor/messaging-client.js";
 import { Effect } from "effect";
@@ -28,7 +29,7 @@ import {
   takesBackWith,
 } from "./test-fixtures.js";
 import type { ConnectionsRepository } from "./repository.js";
-import type { AuthScheme, Credential, RuntimeKit } from "./types.js";
+import type { Credential, RuntimeKit } from "./types.js";
 
 // Ledger factory — a fresh drizzle-backed ledger per test
 
@@ -142,7 +143,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       };
       const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
       registry.register(descriptor);
-      const connection = await registry.giveGrant(descriptor.connectionKind, undefined, {
+      const connection = await registry.giveGrant(descriptor.id, undefined, {
         material: { token: "t" },
         expiresAt: new Date(0),
         scopes: ["read"],
@@ -270,7 +271,7 @@ describe("Scenario 13 — a capability's own state", () => {
           },
         }),
       });
-      const conn = await registry.connect(descriptor.connectionKind);
+      const conn = await registry.connect(descriptor.id);
       await registry.giveGrant(conn.connectionKind, conn.id, {
         material: { token: "expiring" },
         expiresAt: new Date(Date.now() + 1_000),
@@ -600,7 +601,7 @@ describe("disconnect takes back access at the platform", () => {
     });
     registry.register({
       ...descriptor,
-      onDisconnect: takesBackWith(async (grant, signal) => {
+      revoke: takesBackWith(async (grant, signal) => {
         // The connection still exists while the kind takes its access back.
         taken.push({ grant, existed: registry.find("fake-oauth-provider").length });
         await takeBack?.(grant, signal);
@@ -677,7 +678,7 @@ describe("disconnect takes back access at the platform", () => {
       registryA.register(
         {
           ...descriptor,
-          onDisconnect: () => Effect.never,
+          revoke: () => Effect.never,
         },
         {
           messaging: uncheckedAdapter({
@@ -711,7 +712,7 @@ describe("disconnect takes back access at the platform", () => {
       registryB.register(
         {
           ...again,
-          onDisconnect: takesBackWith(async ({ material }) => {
+          revoke: takesBackWith(async ({ material }) => {
             taken.push(material);
             await answered;
           }),
@@ -831,17 +832,14 @@ describe("disconnect takes back access at the platform", () => {
     registry.register(
       {
         ...descriptor,
-        auth: {
-          ...descriptor.auth,
-          renew: renewsWith(
-            () =>
-              new Promise((resolve) => {
-                finishRenewal = resolve;
-                renewing();
-              }),
-          ),
-        },
-        onDisconnect: takesBackWith(async ({ material }) => {
+        renew: renewsWith(
+          () =>
+            new Promise((resolve) => {
+              finishRenewal = resolve;
+              renewing();
+            }),
+        ),
+        revoke: takesBackWith(async ({ material }) => {
           taken.push(material);
         }),
       },
@@ -888,7 +886,7 @@ describe("disconnect takes back access at the platform", () => {
     registry.register(
       {
         ...descriptor,
-        onDisconnect: takesBackWith(async () => {
+        revoke: takesBackWith(async () => {
           events.push("taken back");
         }),
       },
@@ -924,7 +922,7 @@ describe("disconnect takes back access at the platform", () => {
     registry.register(
       {
         ...descriptor,
-        onDisconnect: () => Effect.void,
+        revoke: () => Effect.void,
       },
       {
         messaging: uncheckedAdapter({
@@ -960,11 +958,13 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
-  function serviceTakenBackBy(takeBack: () => Promise<void>, scheme: AuthScheme, stop: () => void) {
+  function serviceTakenBackBy(
+    takeBack: () => Promise<void>,
+    scheme: Pick<Service, "signIn" | "renew">,
+    stop: () => void,
+  ) {
     const build = (cred: Credential) => ({ ...makeFakeActor(cred), close: Effect.sync(stop) });
-    const { adapter, ...service } = fakeService({ build }, scheme);
-    const revokeAccess = () => Effect.promise(takeBack);
-    return { ...service, auth: undefined, adapter: { ...adapter, revokeAccess } };
+    return { ...fakeService({ build }, scheme), revoke: () => Effect.promise(takeBack) };
   }
 
   async function withTransport(
@@ -986,7 +986,7 @@ describe("disconnect takes back access at the platform", () => {
         ...descriptor,
         ...(actorStop
           ? serviceTakenBackBy(takeBack, userScheme, actorStop)
-          : { onDisconnect: takesBackWith(takeBack) }),
+          : { revoke: takesBackWith(takeBack) }),
       },
       {
         messaging: uncheckedAdapter({
@@ -1089,7 +1089,7 @@ describe("disconnect takes back access at the platform", () => {
     registry.register(
       {
         ...descriptor,
-        onDisconnect: () => Effect.never,
+        revoke: () => Effect.never,
       },
       {
         messaging: uncheckedAdapter({

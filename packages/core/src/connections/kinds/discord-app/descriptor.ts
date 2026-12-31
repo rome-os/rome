@@ -1,6 +1,7 @@
 // Rome's own Discord bot connection. Channel contract:
 // docs/architecture/channels.md.
 
+import type { Service } from "../../service-adapter.js";
 import type { Community } from "@rome/api-types/connection-kinds";
 import { Clock, Effect, Latch } from "effect";
 import { createLogger } from "../../../logger.js";
@@ -17,14 +18,14 @@ import {
 import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
-import type { ConnectionDescriptor, SecretRecord } from "../../types.js";
+import type { SecretRecord } from "../../types.js";
 import {
   DIRECT_MESSAGES_SPACE,
   DISCORD_SIGNATURE_HEADER,
   DiscordAppAdapter,
   type DiscordAppAccountLink,
 } from "./adapter.js";
-import { discordAppServiceAdapter } from "./api.js";
+import { discordAppWorks } from "./api.js";
 import { DiscordAppCredentialRefused } from "./errors.js";
 import type { DiscordAppCloud } from "./worker.js";
 
@@ -155,35 +156,30 @@ export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
   });
 }
 
-export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): ConnectionDescriptor {
+export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Service {
   return {
-    connectionKind: DISCORD_APP_KIND,
+    id: "discord",
     needsRomeCloud: true,
-    label: "Discord",
+    name: "Discord",
     agentSummary:
       "Reads channels and sends messages as Rome's own bot, only in the servers and direct messages it is in.",
     // Finished on the dashboard: the bot is of use only once it is in a server, and only the dashboard's page adds it to one.
     finishesOn: "web",
-    serviceId: "discord",
-    adapter: discordAppServiceAdapter(
-      {
-        requestAccess: throughRomeCloud(makeDiscordAppSetup(deps)),
-        // Access comes through the setup only. A refused token needs the setup again.
-        renewAccess: guardianOnly,
-        // Every binding of this instance goes at the Worker, and the bot leaves
-        // servers no other Rome uses.
-        revokeAccess: () =>
-          deps.cloud.disconnect().pipe(
-            Effect.mapError(
-              (error) =>
-                new NotTakenBack({
-                  message: `Discord's service did not let go of this Rome (${error.message})`,
-                }),
-            ),
-          ),
-      },
-      deps.cloud,
-    ),
+    signIn: throughRomeCloud(makeDiscordAppSetup(deps)),
+    // Access comes through the setup only. A refused token needs the setup again.
+    renew: guardianOnly,
+    // Every binding of this instance goes at the Worker, and the bot leaves
+    // servers no other Rome uses.
+    revoke: () =>
+      deps.cloud.disconnect().pipe(
+        Effect.mapError(
+          (error) =>
+            new NotTakenBack({
+              message: `Discord's service did not let go of this Rome (${error.message})`,
+            }),
+        ),
+      ),
+    ...discordAppWorks(deps.cloud),
   };
 }
 

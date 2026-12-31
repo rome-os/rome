@@ -1,6 +1,7 @@
 // The services whose accounts have tools, each with what the contract tests
 // need to know of it. A service that moves here adds its own entry.
 
+import type { Service } from "../connections/service-adapter.js";
 import { GITHUB_CASES } from "../connections/github/test-case.js";
 import { gmailCase } from "../connections/gmail/test-case.js";
 import { discordAppCase } from "../connections/kinds/discord-app/test-case.js";
@@ -9,7 +10,7 @@ import { slackCase } from "../connections/kinds/slack-app/test-case.js";
 import { notionCase } from "../connections/notion/test-case.js";
 import { outlookCase } from "../connections/outlook/test-case.js";
 import { shopifyCase } from "../connections/shopify/test-case.js";
-import type { Account, Credential, ConnectionDescriptor } from "../connections/types.js";
+import type { Account, Credential } from "../connections/types.js";
 
 interface SampleCall {
   tool: string;
@@ -17,7 +18,9 @@ interface SampleCall {
 }
 
 export interface ServiceCase {
-  descriptor(): ConnectionDescriptor;
+  /** The kind its connections are saved as. */
+  kind: string;
+  descriptor(): Service;
   /** One of two accounts of the service. */
   account(which: "first" | "second"): {
     credential: Credential;

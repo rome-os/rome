@@ -10,7 +10,7 @@ import { runSetup } from "../test-fixtures.js";
 //   2. Grant lifecycle: import → authorized; revoke → unauthorized.
 //   3. Boot rehydration: a fresh registry over the same ledger rehydrates the
 //      authorized grant on load().
-//   4. romeCloudOAuth at-load renew: an EXPIRED credential (google's and
+//   4. Rome Cloud at-load renew: an EXPIRED credential (google's and
 //      shopify's tokens do expire) renews via the scheme. With no refresh wired
 //      it is refused and the grant degrades until the guardian
 //      reconnects; with a refresh wired (shopify) the grant renews.
@@ -57,7 +57,7 @@ describe("OAuth connection kinds' display labels", () => {
   it("name each kind as a person reads it, not by its id", () => {
     expect(
       (["github", "google", "shopify", "microsoft", "notion"] as const).map(
-        (provider) => oauthDescriptor(provider).label,
+        (provider) => oauthDescriptor(provider).name,
       ),
     ).toEqual(["GitHub", "Gmail", "Shopify", "Outlook", "Notion"]);
   });
@@ -73,7 +73,7 @@ describe.each(
 
   it("starts with no access and declares a service", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(oauthDescriptor(provider));
+    registry.register(oauthDescriptor(provider), { savedAs: provider });
     const conn = await registry.connect(provider);
 
     expect(conn.connectionKind).toBe(provider);
@@ -89,7 +89,7 @@ describe.each(
 
   it("authorizes the grant on import", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(oauthDescriptor(provider));
+    registry.register(oauthDescriptor(provider), { savedAs: provider });
     const conn = await registry.connect(provider);
 
     await registry.giveGrant(conn.connectionKind, conn.id, credential(material));
@@ -100,13 +100,13 @@ describe.each(
     const ledger = makeLedger();
 
     const registry = new ConnectionRegistry({ repository: ledger });
-    registry.register(oauthDescriptor(provider));
+    registry.register(oauthDescriptor(provider), { savedAs: provider });
     const conn = await registry.connect(provider);
     await registry.giveGrant(conn.connectionKind, conn.id, credential(material));
 
     // Second registry over the SAME ledger: boot rehydration restores the grant.
     const registry2 = new ConnectionRegistry({ repository: ledger });
-    registry2.register(oauthDescriptor(provider));
+    registry2.register(oauthDescriptor(provider), { savedAs: provider });
     await registry2.load();
 
     const rehydrated = registry2.find(provider)[0];
@@ -114,11 +114,11 @@ describe.each(
     expect(rehydrated.grantState()).toBe("authorized");
   });
 
-  it("loads an EXPIRED credential as it is, and the renewal pass degrades it: romeCloudOAuth renew is refused", async () => {
+  it("loads an EXPIRED credential as it is, and the renewal pass degrades it: Rome Cloud renew is refused", async () => {
     const ledger = makeLedger();
 
     const registry = new ConnectionRegistry({ repository: ledger });
-    registry.register(oauthDescriptor(provider));
+    registry.register(oauthDescriptor(provider), { savedAs: provider });
     const conn = await registry.connect(provider);
     // A bundle that carried an explicit expiry, now past (google's tokens
     // always do; github only if the provider ever sends one).
@@ -129,11 +129,11 @@ describe.each(
     expect(conn.grantState()).toBe("authorized");
 
     // Boot: load() keeps the expired credential. The renewal pass renews it
-    // once via the scheme — romeCloudOAuth has no refresh exchange, so renew()
+    // once via the scheme — Rome Cloud has no refresh exchange, so renew()
     // is refused and the grant degrades until the guardian re-runs
     // the OAuth flow.
     const registry2 = new ConnectionRegistry({ repository: ledger });
-    registry2.register(oauthDescriptor(provider));
+    registry2.register(oauthDescriptor(provider), { savedAs: provider });
     await registry2.load();
     expect(registry2.find(provider)[0].grantState()).toBe("authorized");
 
@@ -227,7 +227,9 @@ describe.each([
       repository: ledger,
       backoff: { baseMs: 1, maxMs: 1 },
     });
-    registry.register(makeOAuthProviderDescriptor(provider, setupDeps(refresh), NO_POSTED_EVENTS));
+    registry.register(makeOAuthProviderDescriptor(provider, setupDeps(refresh), NO_POSTED_EVENTS), {
+      savedAs: provider,
+    });
     const conn = await registry.connect(provider);
     await registry.giveGrant(conn.connectionKind, conn.id, {
       material: { accessToken: "shpat_old", refreshToken: "shprt_old" },
@@ -248,7 +250,10 @@ describe.each([
     const { conn } = await connectedRegistry(ledger, refresh, -60_000);
 
     const registry2 = new ConnectionRegistry({ repository: ledger });
-    registry2.register(makeOAuthProviderDescriptor(provider, setupDeps(refresh), NO_POSTED_EVENTS));
+    registry2.register(
+      makeOAuthProviderDescriptor(provider, setupDeps(refresh), NO_POSTED_EVENTS),
+      { savedAs: provider },
+    );
     await registry2.load();
     expect(refresh).not.toHaveBeenCalled();
 
@@ -344,6 +349,7 @@ describe.each([
     const registry2 = new ConnectionRegistry({ repository: ledger });
     registry2.register(
       makeOAuthProviderDescriptor(provider, setupDeps(unavailable), NO_POSTED_EVENTS),
+      { savedAs: provider },
     );
     await registry2.load();
 

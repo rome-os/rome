@@ -14,11 +14,11 @@ const stranger: SessionActor = { kind: "visitor", accountId: "acct-x", email: "x
 const SAME_ORIGIN = { "sec-fetch-site": "same-origin" };
 
 const holding = (...ids: string[]): KindMount => ({
-  descriptor: null,
+  service: null,
   installations: async () => ids.map((id) => ({ id, name: `Place ${id}` })),
 });
 const unreachable: KindMount = {
-  descriptor: null,
+  service: null,
   installations: async () => {
     throw new Error("Rome Cloud is down");
   },
@@ -107,7 +107,7 @@ describe("listing the communities Rome is in", () => {
 
     const listed = await communities({
       db: testDb.db,
-      connectionKinds: [holding("inst-slack"), { descriptor: null }, holding("inst-discord")],
+      connectionKinds: [holding("inst-slack"), { service: null }, holding("inst-discord")],
     });
 
     expect(listed).toEqual({

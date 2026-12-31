@@ -154,6 +154,7 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
           posted,
           each === "github_app" ? GATEWAY : undefined,
         ),
+        { savedAs: each },
       );
     const connections = new RomeConnections({
       held,

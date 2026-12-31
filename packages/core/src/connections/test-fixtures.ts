@@ -10,10 +10,11 @@
 
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import type { Attachment, ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
+import type { Service } from "./service-adapter.js";
 import type * as connections from "./messaging/message.js";
 import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } from "./errors.js";
 import { Deferred, Effect, type Scope } from "effect";
-import { followNothing, type ServiceAdapter, type ServiceClient } from "./service-adapter.js";
+import { followNothing, type ServiceClient } from "./service-adapter.js";
 import { actOf } from "./actor/act.js";
 import { type CredentialCopies, keepCopies } from "./credential-copies.js";
 import type { ConnectionRegistry } from "./registry.js";
@@ -27,8 +28,6 @@ import { receiveOn, settled } from "./actor/messaging-client.js";
 import type {
   Account,
   Act,
-  AuthScheme,
-  ConnectionDescriptor,
   Credential,
   LiveMessagingClient,
   MailboxDelivery,
@@ -41,8 +40,7 @@ import type {
 } from "./types.js";
 import { DeliveryRefused } from "./types.js";
 import type { SetupContext, SetupFn, SetupGrant, SetupInteraction } from "./setup/types.js";
-import { accessOf } from "./access.js";
-import { guardianOnly, pasted } from "./schemes.js";
+import { guardianOnly } from "./schemes.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository } from "./repository.js";
 
@@ -65,9 +63,6 @@ export function makeRecordingSleep(): RecordingSleep {
     },
   };
 }
-
-/** A kind that connects by its own `auth`, with no service. */
-type OwnKind = ConnectionDescriptor & { auth: AuthScheme };
 
 // Fake Talker
 
@@ -346,7 +341,7 @@ export const heldAccount = (credential: Credential, over: Partial<Held> = {}): H
 
 /** The renewal of a platform that answers as `answer` does: a rejection with
  *  `CredentialRejected` refuses, any other gives no answer. */
-export function renewsWith(answer: (cred: Credential) => Promise<Credential>): AuthScheme["renew"] {
+export function renewsWith(answer: (cred: Credential) => Promise<Credential>): Service["renew"] {
   return ({ credential }) =>
     Effect.tryPromise({
       try: () => answer(credential),
@@ -361,7 +356,7 @@ export function renewsWith(answer: (cred: Credential) => Promise<Credential>): A
  *  resolves. */
 export function takesBackWith(
   answer: (credential: Pick<Credential, "material">, signal: AbortSignal) => Promise<void>,
-): NonNullable<ConnectionDescriptor["onDisconnect"]> {
+): NonNullable<Service["revoke"]> {
   return ({ credential }) =>
     Effect.tryPromise({
       try: (signal) => answer({ material: credential.material }, signal),
@@ -373,14 +368,14 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// Fake renewable AuthScheme
+// Fake renewal
 
 /**
- * A headless AuthScheme that:
+ * A sign-in that:
  * - renew(): returns fresh credentials `successCount` times (decrements each
  *   call), then is refused forever. Pass Infinity to always renew.
  */
-export interface FakeRenewableScheme extends AuthScheme {
+export interface FakeRenewableScheme extends Pick<Service, "signIn" | "renew"> {
   /** Number of remaining successful renewals (starts at the configured value). */
   renewsRemaining: number;
   /** Materials handed out by each successful renew(). */
@@ -392,6 +387,7 @@ export function makeFakeRenewableScheme(opts?: { successCount?: number }): FakeR
   const materialHistory: SecretRecord[] = [];
 
   const scheme: FakeRenewableScheme = {
+    signIn: cannotSignIn.signIn,
     materialHistory,
     get renewsRemaining() {
       return successCount;
@@ -500,7 +496,7 @@ export function legacyMessage(
 // One pasted grant "bot" → Talker.
 
 export interface PasteTalkFixture {
-  descriptor: OwnKind;
+  descriptor: Service;
   /** Registered with the descriptor. */
   messaging: MessagingAdapter;
   talkerFactory: FakeTalkerFactory;
@@ -516,11 +512,12 @@ export function makePasteTalk(
 ): PasteTalkFixture {
   const talkerFactory = makeFakeTalkerFactory(opts);
 
-  const descriptor: OwnKind = {
-    connectionKind: "fake-telegram",
+  const descriptor: Service = {
+    id: "fake-telegram",
+    name: "fake-telegram",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    auth: pasted(),
+    ...cannotSignIn,
   };
   const messaging = uncheckedAdapter({
     ...(opts?.whose ? { whose: opts.whose } : {}),
@@ -536,19 +533,22 @@ export function makePasteTalk(
   return { descriptor, messaging, talkerFactory, validCredential };
 }
 
+/** For a service that a test only gives grants of. */
+export const cannotSignIn: Pick<Service, "signIn" | "renew"> = {
+  signIn: () => Effect.die("no sign-in"),
+  renew: guardianOnly,
+};
+
 /** A service with no tools, whose clients are `actors`' and whose access is `scheme`'s. */
 export const fakeService = (
   actors: Pick<FakeActorFactory, "build">,
-  scheme: AuthScheme,
-): Pick<Extract<ConnectionDescriptor, { adapter: ServiceAdapter }>, "adapter" | "serviceId"> => ({
-  serviceId: "fake-service",
-  adapter: {
-    requestAccess: scheme.setup ?? (() => Effect.die("no setup")),
-    renewAccess: (account) => scheme.renew(account),
-    tools: [],
-    events: () => [],
-    createClient: ({ credential }) => actors.build(credential),
-  },
+  scheme: Pick<Service, "signIn" | "renew">,
+): Pick<Service, "signIn" | "renew" | "tools" | "open"> => ({
+  signIn: scheme.signIn,
+  // Read at each renewal, as a test may change it.
+  renew: (account) => scheme.renew(account),
+  tools: [],
+  open: ({ credential }) => actors.build(credential),
 });
 
 // Descriptor: botAll (discord-like)
@@ -556,12 +556,12 @@ export const fakeService = (
 // One pasted grant "bot" → talker + actor.
 
 export interface BotAllFixture {
-  descriptor: ConnectionDescriptor;
+  descriptor: Service;
   /** Registered with the descriptor. */
   messaging: MessagingAdapter;
   talkerFactory: FakeTalkerFactory;
   actorFactory: FakeActorFactory;
-  botScheme: AuthScheme; // pasted — only the guardian renews it
+  botScheme: Pick<Service, "renew">; // pasted — only the guardian renews it
   /** Valid credential for the "bot" grant. */
   botCredential: () => Credential;
 }
@@ -570,10 +570,11 @@ export function makeBotAll(): BotAllFixture {
   const talkerFactory = makeFakeTalkerFactory();
   const actorFactory = makeFakeActorFactory();
 
-  const botScheme = pasted();
+  const botScheme = cannotSignIn;
 
-  const descriptor: ConnectionDescriptor = {
-    connectionKind: "fake-discord",
+  const descriptor: Service = {
+    id: "fake-discord",
+    name: "fake-discord",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
     ...fakeService(actorFactory, botScheme),
@@ -598,7 +599,7 @@ export function makeBotAll(): BotAllFixture {
 // Used to test: renew-once-then-degrade, and re-authorize after degrade.
 
 export interface RenewableActFixture {
-  descriptor: ConnectionDescriptor;
+  descriptor: Service;
   actorFactory: FakeActorFactory;
   userScheme: FakeRenewableScheme;
   /** Valid credential for the "user" grant. */
@@ -611,8 +612,9 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
     successCount: opts?.successCount ?? 1,
   });
 
-  const descriptor: ConnectionDescriptor = {
-    connectionKind: "fake-github",
+  const descriptor: Service = {
+    id: "fake-github",
+    name: "fake-github",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
     ...fakeService(actorFactory, userScheme),
@@ -628,12 +630,11 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
 
 /** Has `descriptor` give access without a sign-in, as to an account of Rome's own, or with
  *  one. */
-export function signsIn(descriptor: ConnectionDescriptor, does: boolean): void {
-  const access = descriptor.auth ?? descriptor.adapter;
-  const ask = accessOf(descriptor).requestAccess!;
-  const setup: SetupFn = (interact, ctx) =>
+export function signsIn(service: Service, does: boolean): void {
+  const ask = service.signIn;
+  const signIn: SetupFn = (interact, ctx) =>
     Effect.map(ask(interact, ctx), (given) => ({ ...given, noSignIn: does ? undefined : true }));
-  Object.assign(access, descriptor.auth ? { setup } : { requestAccess: setup });
+  Object.assign(service, { signIn });
 }
 
 // Descriptor: copiedGrant (github-like OAuth provider)
@@ -677,7 +678,7 @@ export const copying = (
 ) => keepCopies(registry, registry.getRepository(), new Set(kinds), copies);
 
 export interface CopiedGrantFixture {
-  descriptor: OwnKind;
+  descriptor: Service;
   copies: CopiesRecorder;
   userScheme: FakeRenewableScheme;
   /** Valid credential for the "user" grant. */
@@ -690,11 +691,13 @@ export function makeCopiedGrant(opts?: { successCount?: number }): CopiedGrantFi
     successCount: opts?.successCount ?? 0,
   });
 
-  const descriptor: OwnKind = {
-    connectionKind: "fake-oauth-provider",
+  const descriptor: Service = {
+    id: "fake-oauth-provider",
+    name: "fake-oauth-provider",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    auth: userScheme,
+    signIn: userScheme.signIn,
+    renew: (account) => userScheme.renew(account),
   };
 
   const userCredential = (): Credential => ({

@@ -13,7 +13,7 @@ import { heldAccount } from "../test-fixtures.js";
 let server: StandInMcpServer;
 let client: ServiceClient;
 const open = (key?: string) =>
-  remoteMcp({ requestAccess: () => Effect.die("not used") }).createClient(
+  remoteMcp.open(
     heldAccount(keyCredential(key), {
       address: `${server.address}?key=secret`,
       tools: server.tools,

@@ -2,12 +2,11 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import type * as connections from "../../connections/messaging/message.js";
-import { uncheckedAdapter, legacyMessage } from "../../connections/test-fixtures.js";
+import { cannotSignIn, uncheckedAdapter, legacyMessage } from "../../connections/test-fixtures.js";
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
-import { pasted } from "../../connections/schemes.js";
-import type { ConnectionDescriptor } from "../../connections/types.js";
+import type { Service } from "../../connections/service-adapter.js";
 import { AdmissionTimedOut, OrderedAdmission } from "./admission.js";
 import { connectionPorts } from "./connection-ports.js";
 import type { Entry } from "../../participation/entry.js";
@@ -28,11 +27,12 @@ describe("a channel's Connection across epochs", () => {
       sends: string[];
       epoch: number;
     }> = [];
-    const descriptor: ConnectionDescriptor = {
-      connectionKind: "discord",
+    const descriptor: Service = {
+      id: "discord",
+      name: "discord",
       agentSummary: "A service for tests.",
       needsRomeCloud: false,
-      auth: pasted(),
+      ...cannotSignIn,
     };
     const messaging = uncheckedAdapter({
       features: [],
@@ -147,10 +147,11 @@ describe("a channel's Connection across epochs", () => {
     });
     registry.register(
       {
-        connectionKind: "telegram",
+        id: "telegram",
+        name: "telegram",
         agentSummary: "A service for tests.",
         needsRomeCloud: false,
-        auth: pasted(),
+        ...cannotSignIn,
       },
       {
         messaging: uncheckedAdapter({

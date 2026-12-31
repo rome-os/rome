@@ -340,7 +340,7 @@ describe("scenario 16: late onUnlocked registration", () => {
     const reg = makeRegistry(ledger);
     const { descriptor, messaging, validCredential } = makePasteTalk();
     reg.register(descriptor, { messaging });
-    reg.register({ ...descriptor, connectionKind: "fake-signal" }, { messaging });
+    reg.register({ ...descriptor, id: "fake-signal" }, { messaging });
 
     const connA = await reg.connect("fake-telegram");
     const connB = await reg.connect("fake-signal");

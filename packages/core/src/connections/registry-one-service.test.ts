@@ -31,7 +31,8 @@ function setupRegistry() {
   };
   const db = createTestDb();
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db.db) });
-  for (const kind of ["github", "github_app"] as const) registry.register(oauthDescriptor(kind));
+  for (const kind of ["github", "github_app"] as const)
+    registry.register(oauthDescriptor(kind), { savedAs: kind });
   copying(registry, copies, ["github", "github_app"]);
   return {
     ...db,

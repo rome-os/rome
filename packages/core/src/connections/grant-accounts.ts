@@ -15,12 +15,12 @@ const log = createLogger("connections");
  * Answers how many grants it recorded.
  */
 export async function recordGrantAccounts(
-  registry: Pick<ConnectionRegistry, "getDescriptor" | "getRepository">,
+  registry: Pick<ConnectionRegistry, "getRepository" | "isRegistered">,
 ): Promise<number> {
   const store = registry.getRepository();
   let recorded = 0;
   for (const conn of await store.all()) {
-    if (!registry.getDescriptor(conn.connectionKind)) continue;
+    if (!registry.isRegistered(conn.connectionKind)) continue;
     const grant = conn.grant;
     if (grant.reaches || grant.state === "unauthorized") continue;
     const account = reachedAccount(conn.connectionKind, grant);

@@ -97,7 +97,7 @@ import type {
   ChannelOf,
   ConnectionPortsDeps,
 } from "../chats/connected-accounts/connection-ports.js";
-import type { Connection, ConnectionDescriptor } from "../connections/types.js";
+import type { Connection } from "../connections/types.js";
 import { channelList } from "../chats/connected-accounts/connected-account-list.js";
 import { createChannelsService } from "../app-host/accounts-service.js";
 import { SentinelLogRepository } from "../db/repositories/sentinel-log.js";
@@ -312,11 +312,6 @@ export function createTestConnections(
       return connection;
     },
     all: () => [...connections.values()],
-    getDescriptor: (connectionKind) => {
-      return talkers.has(connectionKind)
-        ? ({ connectionKind, auth: {} } as unknown as ConnectionDescriptor)
-        : null;
-    },
     messagingOf: (connectionKind) => {
       const live = talkers.get(connectionKind);
       if (!live) return null;

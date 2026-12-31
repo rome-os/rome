@@ -17,7 +17,6 @@ import { CredentialRejected } from "../errors.js";
 import {
   type EventSource,
   NoAnswer,
-  type ServiceAdapter,
   type ServiceClient,
   type ServiceEventType,
   type ServiceTool,

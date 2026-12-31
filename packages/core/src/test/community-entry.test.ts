@@ -112,6 +112,7 @@ describe("an account nobody holds, through the Slack app connection", () => {
         depositUrl: async () => null,
       }),
       {
+        savedAs: "slack_app",
         messaging: slackAppMessaging({
           readBack: async () => {},
           api: {

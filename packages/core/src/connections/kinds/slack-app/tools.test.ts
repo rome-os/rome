@@ -36,13 +36,13 @@ function open(
     asked.push({ method, args });
     return slack({ method, args }, asked.length);
   });
-  const { adapter } = makeSlackAppDescriptor({
+  const service = makeSlackAppDescriptor({
     readBack: async () => {},
     api: createSlackAppWebApi("https://slack.test", { http, bearer: async () => "token" }),
     cloud: fakeSlackCloud([]),
     depositUrl: async () => null,
   });
-  const client = adapter!.createClient(heldAccount({ material, expiresAt: "never" }));
+  const client = service.open!(heldAccount({ material, expiresAt: "never" }));
   return { asked, client };
 }
 
@@ -402,8 +402,7 @@ describe("reads of Slack, which allows a workspace one a minute", () => {
       material: { ...MATERIAL, teamId },
       expiresAt: "never" as const,
     });
-    const client = (teamId: string) =>
-      descriptor.adapter!.createClient(heldAccount(credential(teamId)));
+    const client = (teamId: string) => descriptor.open!(heldAccount(credential(teamId)));
     const talker = driven(messaging.createClient(heldAccount(credential("T_A")), fakeKit().kit))!;
     return {
       reads,

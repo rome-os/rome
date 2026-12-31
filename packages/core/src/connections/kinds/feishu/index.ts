@@ -12,5 +12,5 @@ import {
 export type { FeishuDescriptorDeps } from "./descriptor.js";
 
 export function feishu(deps: FeishuDescriptorDeps): KindMount {
-  return { descriptor: createFeishuDescriptor(deps), messaging: feishuMessaging(deps) };
+  return { service: createFeishuDescriptor(deps), messaging: feishuMessaging(deps) };
 }

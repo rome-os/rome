@@ -128,6 +128,7 @@ describe("a Slack app backlog, end to end", () => {
         depositUrl: async () => null,
       }),
       {
+        savedAs: "slack_app",
         messaging: slackAppMessaging({
           readBack: async () => {},
           api: {

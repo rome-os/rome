@@ -13,8 +13,8 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
-import { pasted } from "../../connections/schemes.js";
 import {
+  cannotSignIn,
   makeBotAll,
   copying,
   makeCopiedGrant,
@@ -71,7 +71,7 @@ describe("GET /connections", () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const { descriptor, account } = slackCase;
     const slack = descriptor();
-    registry.register(slack, makePasteTalk());
+    registry.register(slack, { savedAs: "slack_app", messaging: makePasteTalk().messaging });
     const read = async () => {
       const { connections } = await (await makeApp(registry).request("/connections")).json();
       return connections[0].capabilities;
@@ -82,7 +82,7 @@ describe("GET /connections", () => {
     expect(before.chat).toEqual(before.act);
 
     const first = account("first");
-    await registry.giveGrant(slack.connectionKind, undefined, first.credential, first.account);
+    await registry.giveGrant("slack_app", undefined, first.credential, first.account);
     expect(await read()).toMatchObject({ chat: { state: "unlocked" }, act: { state: "unlocked" } });
   });
 
@@ -329,7 +329,7 @@ describe("GET /connections", () => {
 
   it("offers Reconnect while a sign-in lacks a permission a tool needs, until a sign-in allows it", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(oauthDescriptor("google"));
+    registry.register(oauthDescriptor("google"), { savedAs: "google" });
     const signIn = (...allowed: string[]) =>
       registry.giveGrant(
         "google",
@@ -464,7 +464,7 @@ describe("GET /connections", () => {
   it("offers no placeholder for a deprecated kind, and still lists one already connected", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const bot = makePasteTalk();
-    registry.register({ ...bot.descriptor, connectionKind: "discord" }, bot);
+    registry.register({ ...bot.descriptor, id: "discord" }, bot);
     const list = async () => (await makeApp(registry).request("/connections")).json();
     expect(await list()).toMatchObject({ connections: [], kinds: [] });
 
@@ -505,7 +505,7 @@ describe("GET /connections", () => {
   it("says what each kind does in the language the request asks for", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const fixture = makePasteTalk();
-    registry.register({ ...fixture.descriptor, connectionKind: "telegram" }, fixture);
+    registry.register({ ...fixture.descriptor, id: "telegram" }, fixture);
     const tg = await registry.connect("telegram", "Telegram");
     await registry.giveGrant("telegram", tg.id, fixture.validCredential(), {
       id: "100",
@@ -533,7 +533,7 @@ describe("GET /connections", () => {
   it("lists no kind for an unlisted kind, connected or not, and keeps its connection", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const agents = makePasteTalk();
-    registry.register({ ...agents.descriptor, connectionKind: "agents" }, agents);
+    registry.register({ ...agents.descriptor, id: "agents" }, agents);
     const list = async () => (await makeApp(registry).request("/connections")).json();
     expect(await list()).toMatchObject({ connections: [{ id: null }], kinds: [] });
 
@@ -579,10 +579,11 @@ describe("GET /connections", () => {
       // import regardless), but only enabled providers are connect invitations.
       for (const provider of ["github", "google"]) {
         registry.register({
-          connectionKind: provider,
+          id: provider,
+          name: provider,
           agentSummary: "A service for tests.",
           needsRomeCloud: true,
-          auth: pasted(),
+          ...cannotSignIn,
         });
       }
 
@@ -600,10 +601,11 @@ describe("GET /connections", () => {
   it("offers a kind on trial only where its feature gate is on", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register({
-      connectionKind: "line",
+      id: "line",
+      name: "line",
       agentSummary: "A service for tests.",
       needsRomeCloud: false,
-      auth: pasted(),
+      ...cannotSignIn,
     });
     const offered = async () => {
       const { connections } = await (await makeApp(registry).request("/connections")).json();
@@ -622,10 +624,11 @@ describe("GET /connections", () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     for (const connectionKind of ["github", "telegram"]) {
       registry.register({
-        connectionKind,
+        id: connectionKind,
+        name: connectionKind,
         agentSummary: "A service for tests.",
         needsRomeCloud: false,
-        auth: pasted(),
+        ...cannotSignIn,
       });
     }
     await registry.connect("github", "GitHub");
@@ -646,10 +649,11 @@ describe("GET /connections", () => {
     try {
       const registry = new ConnectionRegistry({ repository: makeLedger() });
       registry.register({
-        connectionKind: "github",
+        id: "github",
+        name: "github",
         agentSummary: "A service for tests.",
         needsRomeCloud: true,
-        auth: pasted(),
+        ...cannotSignIn,
       });
       await registry.connect("github", "GitHub");
 
@@ -672,7 +676,7 @@ describe("GET /connections", () => {
     try {
       const registry = new ConnectionRegistry({ repository: makeLedger() });
       const fixture = makeBotAll();
-      registry.register({ ...fixture.descriptor, connectionKind: "github" }, fixture);
+      registry.register({ ...fixture.descriptor, id: "github" }, fixture);
       const link = async () => {
         const { connections } = await (await makeApp(registry).request("/connections")).json();
         return connections[0].connect.url;
@@ -693,7 +697,7 @@ describe("GET /connections", () => {
     try {
       const ledger = makeLedger();
       const fixture = makeBotAll();
-      const descriptor = { ...fixture.descriptor, connectionKind: "github" };
+      const descriptor = { ...fixture.descriptor, id: "github" };
       {
         const setup = new ConnectionRegistry({ repository: ledger });
         setup.register(descriptor);
@@ -729,8 +733,8 @@ describe("GET /connections, Rome's GitHub App", () => {
     const ledger = makeLedger();
     const fixture = makeBotAll();
     const registry = new ConnectionRegistry({ repository: ledger });
-    registry.register({ ...fixture.descriptor, connectionKind: "github_app" }, fixture);
-    registry.register({ ...fixture.descriptor, connectionKind: "github" }, fixture);
+    registry.register({ ...fixture.descriptor, id: "github_app" }, fixture);
+    registry.register({ ...fixture.descriptor, id: "github" }, fixture);
     const conn = await registry.connect("github_app", "GitHub");
     await registry.giveGrant("github_app", conn.id, fixture.botCredential());
     const asked: (string | null)[] = [];
@@ -776,7 +780,7 @@ describe("GET /connections, Rome's GitHub App", () => {
   it("needs setup on the list and on the connection while installations have not approved the app's new permissions", async () => {
     const fixture = makeBotAll();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register({ ...fixture.descriptor, connectionKind: "github_app" }, fixture);
+    registry.register({ ...fixture.descriptor, id: "github_app" }, fixture);
     const conn = await registry.connect("github_app", "GitHub");
     await registry.giveGrant("github_app", conn.id, fixture.botCredential());
     const githubAppInstall = async () => ({
@@ -843,7 +847,7 @@ describe("GET /connections, Rome's GitHub App", () => {
   it("says Rome is still checking while GitHub has not told the installations", async () => {
     const fixture = makeBotAll();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register({ ...fixture.descriptor, connectionKind: "github_app" }, fixture);
+    registry.register({ ...fixture.descriptor, id: "github_app" }, fixture);
     const conn = await registry.connect("github_app", "GitHub");
     await registry.giveGrant("github_app", conn.id, fixture.botCredential());
     let installations: number | null = null;
@@ -871,7 +875,7 @@ describe("GET /connections, Rome's GitHub App", () => {
   it("needs setup on the connection while the app is installed nowhere", async () => {
     const fixture = makeBotAll();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register({ ...fixture.descriptor, connectionKind: "github_app" }, fixture);
+    registry.register({ ...fixture.descriptor, id: "github_app" }, fixture);
     const conn = await registry.connect("github_app", "GitHub");
     await registry.giveGrant("github_app", conn.id, fixture.botCredential());
     const githubAppInstall = async () => ({
@@ -904,8 +908,8 @@ describe("GET /connections, Notion's shared pages", () => {
   it("shows the pages on a working Notion connection, here and on the connection", async () => {
     const fixture = makeBotAll();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register({ ...fixture.descriptor, connectionKind: "notion" }, fixture);
-    registry.register({ ...fixture.descriptor, connectionKind: "github" }, fixture);
+    registry.register({ ...fixture.descriptor, id: "notion" }, fixture);
+    registry.register({ ...fixture.descriptor, id: "github" }, fixture);
     const conn = await registry.connect("notion", "Acme");
     await registry.giveGrant("notion", conn.id, fixture.botCredential());
     const asked: string[] = [];
@@ -929,7 +933,7 @@ describe("GET /connections, Notion's shared pages", () => {
   it("shows no pages when Notion did not list them", async () => {
     const fixture = makeBotAll();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register({ ...fixture.descriptor, connectionKind: "notion" }, fixture);
+    registry.register({ ...fixture.descriptor, id: "notion" }, fixture);
     const conn = await registry.connect("notion", "Acme");
     await registry.giveGrant("notion", conn.id, fixture.botCredential());
 
@@ -943,7 +947,7 @@ describe("GET /connections, Notion's shared pages", () => {
     const fixture = makeBotAll();
     {
       const setup = new ConnectionRegistry({ repository: ledger });
-      setup.register({ ...fixture.descriptor, connectionKind: "notion" }, fixture);
+      setup.register({ ...fixture.descriptor, id: "notion" }, fixture);
       const conn = await setup.connect("notion", "Acme");
       await setup.giveGrant("notion", conn.id, fixture.botCredential());
       await updateGrant(ledger, conn.id, (current) => ({
@@ -953,7 +957,7 @@ describe("GET /connections, Notion's shared pages", () => {
       }));
     }
     const registry = new ConnectionRegistry({ repository: ledger });
-    registry.register({ ...fixture.descriptor, connectionKind: "notion" }, fixture);
+    registry.register({ ...fixture.descriptor, id: "notion" }, fixture);
     await registry.load();
     const notionPages = rs.fn(async () => PAGES);
 
@@ -1043,7 +1047,7 @@ describe("GET /connections accounts", () => {
     registry.register(
       {
         ...telegram.descriptor,
-        connectionKind: "telegram",
+        id: "telegram",
       },
       telegram,
     );
@@ -1075,7 +1079,7 @@ describe("GET /connections accounts", () => {
         records.claim(tx, { ...record, account: event.reaches }, record.createdAt);
       },
     });
-    registry.register({ ...telegram.descriptor, connectionKind: "feishu" }, telegram);
+    registry.register({ ...telegram.descriptor, id: "feishu" }, telegram);
     const credential = telegram.validCredential();
     const onLark = { ...credential, material: { ...credential.material, domain: "lark" } };
     const lark = await registry.giveGrant("feishu", undefined, onLark, {
@@ -1105,8 +1109,8 @@ describe("GET /connections accounts", () => {
           records.claim(tx, event.connection, event.connection.createdAt);
       },
     });
-    registry.register({ ...telegram.descriptor, connectionKind: "telegram" }, telegram);
-    registry.register({ ...telegram.descriptor, connectionKind: "slack_app" }, telegram);
+    registry.register({ ...telegram.descriptor, id: "telegram" }, telegram);
+    registry.register({ ...telegram.descriptor, id: "slack_app" }, telegram);
     const conn = await registry.connect("telegram");
     const concierge = await registry.connect("slack_app");
     const channel = records.idOf(conn.id) as string;
@@ -1133,7 +1137,7 @@ describe("GET /connections accounts", () => {
           records.claim(tx, event.connection, event.connection.createdAt);
       },
     });
-    registry.register({ ...telegram.descriptor, connectionKind: "whatsapp" }, telegram);
+    registry.register({ ...telegram.descriptor, id: "whatsapp" }, telegram);
     const conn = await registry.connect("whatsapp");
 
     const { connections } = await (await makeApp(registry, { db }).request("/connections")).json();
@@ -1155,11 +1159,11 @@ describe("GET /connections by account", () => {
     registry.register(
       {
         ...telegram.descriptor,
-        connectionKind: "telegram",
+        id: "telegram",
       },
       telegram,
     );
-    registry.register({ ...telegram.descriptor, connectionKind: "whatsapp" }, telegram);
+    registry.register({ ...telegram.descriptor, id: "whatsapp" }, telegram);
     const first = await registry.giveGrant("telegram", undefined, telegram.validCredential(), {
       id: "41",
       name: "41",
@@ -1321,7 +1325,7 @@ describe("DELETE /connections/:id", () => {
     registry.register(
       {
         ...fixture.descriptor,
-        onDisconnect: takesBackWith(async ({ material }) => {
+        revoke: takesBackWith(async ({ material }) => {
           taken.push(material);
           throw new Error("platform unreachable");
         }),
@@ -1375,8 +1379,7 @@ describe("the guardian's accounts across a disconnect", () => {
     openDbs.push(close);
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
     const fixture = makeBotAll();
-    fixture.descriptor.connectionKind = "discord";
-    registry.register(fixture.descriptor, fixture);
+    registry.register({ ...fixture.descriptor, id: "discord" }, fixture);
     const conn = await registry.connect("discord");
     await registry.giveGrant(conn.connectionKind, conn.id, fixture.botCredential());
     const identity = createIdentity(db);

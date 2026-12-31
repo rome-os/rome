@@ -31,6 +31,7 @@
 
 import { Deferred, Effect, FiberHandle } from "effect";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
+import type { Service } from "../../service-adapter.js";
 import type { Account, ChatId } from "../../types.js";
 import { createLogger } from "../../../logger.js";
 import {
@@ -46,14 +47,7 @@ import type { WhatsAppSyncSink } from "./whatsapp-sync.js";
 import { accountNotNamed, CredentialRejected, Disconnected } from "../../errors.js";
 import { guardianOnly } from "../../schemes.js";
 import type { SetupFn, SetupView } from "../../setup/types.js";
-import type {
-  AuthScheme,
-  ConnectionDescriptor,
-  Credential,
-  ProfileDisplay,
-  ProfileRecord,
-  SecretRecord,
-} from "../../types.js";
+import type { Credential, ProfileDisplay, ProfileRecord, SecretRecord } from "../../types.js";
 import { createWhatsAppAuthState, type WhatsAppAuthMaterial } from "./auth-state.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
@@ -78,16 +72,6 @@ export interface WhatsAppDescriptorDeps {
 
 /** The `session` material shape (two BufferJSON strings). */
 export type WhatsAppSessionMaterial = WhatsAppAuthMaterial;
-
-/**
- * The `session` auth scheme: grant is driven by the setup attached
- * in `createWhatsAppDescriptor`. A linked session cannot renew without re-pairing.
- */
-export function whatsappSessionScheme(): AuthScheme {
-  return {
-    renew: guardianOnly,
-  };
-}
 
 /** The account of a self JID (`<pn>@s.whatsapp.net`), or null when it carries no
  *  phone number. */
@@ -230,19 +214,18 @@ function faultOf(error: WhatsAppLinkError): CredentialRejected | Disconnected {
  * Build the WhatsApp descriptor. `deps` carries the store sink + guardian-map
  * callback (kit has no store access), threaded from index.ts at registration.
  */
-export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): ConnectionDescriptor {
-  const sessionScheme = whatsappSessionScheme();
-  sessionScheme.setup = makeWhatsAppSetup(deps);
-
+export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Service {
   return {
-    connectionKind: "whatsapp",
-    label: LABEL,
+    id: "whatsapp",
+    name: LABEL,
     needsRomeCloud: false,
     agentSummary: "Reads the guardian's own WhatsApp chats, and sends messages as them.",
     // Finished on a computer: its setup shows a QR code that WhatsApp on the
     // guardian's phone scans, which that phone cannot do from its own screen.
     finishesOn: "computer",
-    auth: sessionScheme,
+    signIn: makeWhatsAppSetup(deps),
+    // A linked session cannot renew without pairing again.
+    renew: guardianOnly,
   };
 }
 

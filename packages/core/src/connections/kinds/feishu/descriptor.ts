@@ -32,7 +32,8 @@ import {
   type FeishuConfig,
   isFeishuAuthError,
 } from "./feishu.js";
-import { feishuServiceAdapter } from "./service-adapter.js";
+import type { Service } from "../../service-adapter.js";
+import { feishuWorks } from "./service-adapter.js";
 import type { createFeishuRequest } from "./transport.js";
 import { CredentialRejected } from "../../errors.js";
 import { promised } from "../../promised.js";
@@ -41,7 +42,7 @@ import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn, SetupForm, SetupFormFieldOption, SetupView } from "../../setup/types.js";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import type { ChatId } from "../../types.js";
-import type { ConnectionDescriptor, ProfileDisplay, SecretRecord } from "../../types.js";
+import type { ProfileDisplay, SecretRecord } from "../../types.js";
 import { directoryPage } from "../../directory-page.js";
 import { createLogger } from "../../../logger.js";
 import { FEISHU_CHAT_RULES } from "@rome/api-types/chat-rules";
@@ -439,28 +440,24 @@ export const registerFeishuAgentApp: FeishuSetupDeps["registerAgentApp"] = Effec
  * registration time; `deps.createChannel` is injectable so the fault-mapping
  * tests can drive a fake LarkChannel without the network.
  */
-export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDescriptor {
+export function createFeishuDescriptor(deps: FeishuDescriptorDeps): Service {
   const probeCredentials = deps.probeCredentials ?? probeFeishuCredentials;
   const registerAgentApp = deps.registerAgentApp ?? registerFeishuAgentApp;
   const fetchBotName = deps.fetchBotName ?? fetchFeishuBotName;
   // The Feishu setup: mode + domain prompt, then either the manual credential
   // probe or the agent-ready registerApp QR dance, before the single terminal
   // write of credential and account.
-  const connect = makeFeishuSetup({ probeCredentials, registerAgentApp, fetchBotName });
-
   return {
-    connectionKind: "feishu",
-    label: "Feishu",
+    id: "feishu",
+    name: "Feishu",
     needsRomeCloud: false,
     agentSummary:
       "Answers messages as a bot in Feishu or Lark. Reads the documents, sheets, wikis and calendars its app can open, and writes documents and events.",
     // Finished on the dashboard: its setup asks how to connect, then shows a QR code or asks for the app's id and secret.
     finishesOn: "web",
-    serviceId: "feishu",
-    adapter: feishuServiceAdapter(
-      { requestAccess: connect, renewAccess: guardianOnly },
-      deps.requestAs,
-    ),
+    signIn: makeFeishuSetup({ probeCredentials, registerAgentApp, fetchBotName }),
+    renew: guardianOnly,
+    ...feishuWorks(deps.requestAs),
   };
 }
 

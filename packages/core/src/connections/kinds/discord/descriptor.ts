@@ -23,14 +23,14 @@ import {
   type MessagingAdapter,
 } from "../../messaging/adapter.js";
 import { DiscordAdapter, type GuildChannelInfo } from "./discord.js";
+import type { Service } from "../../service-adapter.js";
 import type { Commands } from "../../command.js";
 import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { ConnectionApi } from "../../../apps/platform-requests.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { promised, promisedTransport } from "../../promised.js";
-import { pasted } from "../../schemes.js";
-import type { ConnectionDescriptor } from "../../types.js";
+import { guardianOnly } from "../../schemes.js";
 import { directoryPage } from "../../directory-page.js";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
 import type { ChatSettingsPort } from "../../types.js";
@@ -178,22 +178,21 @@ function snapshotCursor(cursor: string | undefined): { token: string; offset: st
  */
 export function makeDiscordDescriptor(
   deps: Pick<DiscordDeps, "botOf" | "probeBotIdentity">,
-): ConnectionDescriptor {
+): Service {
   const probeBotIdentity = deps.probeBotIdentity ?? pingDiscordIdentity;
 
-  const botScheme = pasted(makeDiscordSetup({ probeBotIdentity, botOf: deps.botOf }));
-
   return {
-    connectionKind: "discord",
     // "discord" is the id of Rome's Discord app.
-    serviceId: "discord_bot",
-    label: LABEL,
+    id: "discord_bot",
+    name: LABEL,
     needsRomeCloud: false,
     agentSummary:
       "The guardian's own Discord bot. Reads channels and sends messages as that bot, only in the servers and direct messages it is in.",
     // Finished on the dashboard: its setup asks for the bot's token in a form.
     finishesOn: "web",
-    auth: botScheme,
+    signIn: makeDiscordSetup({ probeBotIdentity, botOf: deps.botOf }),
+    // Only the guardian can give a new token.
+    renew: guardianOnly,
   };
 }
 

@@ -4,6 +4,7 @@ import { oauthDescriptor } from "../oauth/test-descriptor.js";
 const address = (which: string) => `${which}@example.com`;
 
 export const outlookCase: ServiceCase = {
+  kind: "microsoft",
   descriptor: () => oauthDescriptor("microsoft"),
   account: (which) => ({
     credential: {

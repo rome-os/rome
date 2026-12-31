@@ -22,7 +22,10 @@ export async function mailAccount(
   const registry = new ConnectionRegistry({
     repository: new DrizzleConnectionsRepository(test.db),
   });
-  registry.register(oauthDescriptor(kind), { mailReader: oauthKindOf(kind).mailReader });
+  registry.register(oauthDescriptor(kind), {
+    savedAs: kind,
+    mailReader: oauthKindOf(kind).mailReader,
+  });
   const connection = await registry.giveGrant(
     kind,
     undefined,

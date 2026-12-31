@@ -36,7 +36,7 @@ const shownName = ({ account }: Connection): string | null =>
  *  kind of link an agent has to the accounts of a kind, or null. Only an own
  *  account has spaces. */
 export function connectionMessaging(
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "messagingOf" | "receiveAll">,
+  registry: Pick<ConnectionRegistry, "all" | "messagingOf" | "receiveAll">,
   recorded: (connectionId: string) => Account | null,
   unheard: UnheardSpaces,
   linkOf: (connectionKind: string) => AccountLink | null,
@@ -61,10 +61,8 @@ export function connectionMessaging(
     },
     own: () =>
       registry.all().flatMap((connection) => {
-        const descriptor = registry.getDescriptor(connection.connectionKind);
         const account = heldBy(connection);
-        if (!descriptor || !account || linkOf(connection.connectionKind) !== "own_account")
-          return [];
+        if (!account || linkOf(connection.connectionKind) !== "own_account") return [];
         if (connection.state() === null) return [];
         const name = shownName(connection);
         return [{ ...account, account: accountOf(connection), name }];

@@ -685,7 +685,7 @@ describe("a workspace approved again after Slack gave Rome another bot there", (
 describe("disconnecting the Slack app in Rome (R8)", () => {
   const disconnect = (overrides: Parameters<typeof descriptor>[0], material: SecretRecord) =>
     Effect.runPromise(
-      descriptor(overrides).adapter!.revokeAccess!(
+      descriptor(overrides).revoke!(
         heldAccount({
           material,
           expiresAt: "never",

@@ -1,5 +1,5 @@
 // What a chat app implements so that Rome can talk through it. Beside
-// `ServiceAdapter` (../service-adapter.ts), which does the same for a service's
+// `Service` (../service-adapter.ts), which does the same for the service's
 // tools. Vocabulary: docs/design/connections.md.
 
 import type {

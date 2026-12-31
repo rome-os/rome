@@ -5,10 +5,9 @@ import type { ChatDescriptor, ChatId, ChatRef, EnsureChannelChatInput } from "@r
 import { createTestDb, kindChannelOf, testChatsWiring, type TestDb } from "../test/helpers.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import { ConnectionRegistry } from "../connections/registry.js";
-import { pasted } from "../connections/schemes.js";
 import type { Channels } from "../chats/connected-accounts/connected-account.js";
 import { connectionPorts } from "../chats/connected-accounts/connection-ports.js";
-import type { ConnectionDescriptor } from "../connections/types.js";
+import type { Service } from "../connections/service-adapter.js";
 import { chatsWiring } from "../chats-wiring.js";
 import { openChannelChat } from "../connections/open-chat.js";
 import { startChannelChat } from "../connections/channel-chat.js";
@@ -26,7 +25,7 @@ import {
   type MessagingFeatures,
 } from "../connections/messaging/adapter.js";
 import { portsOver } from "../test/fake-connections.js";
-import { uncheckedAdapter } from "../connections/test-fixtures.js";
+import { cannotSignIn, uncheckedAdapter } from "../connections/test-fixtures.js";
 
 /** The rules each kind declares, as its messaging adapter does. */
 const CHAT_RULES = {
@@ -44,12 +43,13 @@ const CHAT_RULES = {
 function directoryKind(
   service: "discord" | "feishu" | "routed" | "agents",
   conversations: (connectionId: string) => ChatDescriptor[],
-): [ConnectionDescriptor, { messaging: MessagingAdapter }] {
-  const descriptor: ConnectionDescriptor = {
-    connectionKind: service,
+): [Service, { messaging: MessagingAdapter }] {
+  const descriptor: Service = {
+    id: service,
+    name: service,
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    auth: pasted(),
+    ...cannotSignIn,
   };
   return [
     descriptor,

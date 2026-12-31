@@ -111,16 +111,13 @@ it("holds the access it held before", async () => {
 it("asks an added service at each account's address with its key", async () => {
   const asked: Record<string, unknown> = {};
   // The added services alone, so that no chat app's client starts.
-  const { registry } = await started(saved.db, [], (its) => {
-    const adapter = remoteMcp(its);
-    return {
-      ...adapter,
-      createClient(account) {
-        const { connection, address, credential } = account;
-        asked[connection] = { address, key: credential.material.accessToken };
-        return adapter.createClient(account);
-      },
-    };
+  const { registry } = await started(saved.db, [], {
+    ...remoteMcp,
+    open(account) {
+      const { connection, address, credential } = account;
+      asked[connection] = { address, key: credential.material.accessToken };
+      return remoteMcp.open(account);
+    },
   });
   registry.startCapabilities();
   await rs.waitFor(() =>

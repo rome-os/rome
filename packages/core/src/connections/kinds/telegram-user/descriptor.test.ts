@@ -15,7 +15,6 @@
 // transport seam (see telegram-user.test.ts), so we mock the adapter module and
 // pin the descriptor's own mapping arithmetic here.
 
-import { accessOf } from "../../access.js";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { heldAccount, fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
@@ -171,9 +170,9 @@ describe("telegram_user material round-trip", () => {
 
 describe("telegram_user descriptor shape", () => {
   it("session scheme: only the guardian renews it", async () => {
-    const scheme = accessOf(makeTelegramUserDescriptor());
+    const scheme = makeTelegramUserDescriptor();
     await expect(
-      Effect.runPromise(scheme.renewAccess(heldAccount({ material: {}, expiresAt: "never" }))),
+      Effect.runPromise(scheme.renew(heldAccount({ material: {}, expiresAt: "never" }))),
     ).rejects.toBeInstanceOf(CredentialRejected);
   });
 

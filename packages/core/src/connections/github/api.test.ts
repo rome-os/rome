@@ -9,13 +9,13 @@ import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { heldAccount, acting } from "../test-fixtures.js";
 
-const adapter = oauthDescriptor("github").adapter!;
+const service = oauthDescriptor("github");
 
 function setup(answer: () => Promise<Response>) {
   const fetch = rs.fn(async (_url: URL, _init: RequestInit) => answer());
   rs.stubGlobal("fetch", fetch);
   const act = acting(
-    adapter.createClient(heldAccount({ material: { accessToken: "gho_x" }, expiresAt: "never" })),
+    service.open!(heldAccount({ material: { accessToken: "gho_x" }, expiresAt: "never" })),
   );
   const call = async (args: Record<string, unknown>) =>
     actionResultOf(await act.callTool!("call", args));
@@ -44,7 +44,7 @@ describe("GitHub call", () => {
   });
 
   it("keeps out of records a webhook's secret in its body and a token in its headers", () => {
-    const [{ rome }] = adapter.tools!;
+    const [{ rome }] = service.tools!;
     const action = { config: { secretArgs: rome?.secretArgs } } as never;
     const args = {
       path: "/repos/o/r/hooks",
@@ -124,7 +124,7 @@ describe("a refused GitHub token", () => {
   const refused = async () => Response.json({ message: "Bad credentials" }, { status: 401 });
   const renew = (answer: () => Promise<Response>) => {
     const { fetch } = setup(answer);
-    return { fetch, renewed: Effect.runPromise(adapter.renewAccess(heldAccount(credential))) };
+    return { fetch, renewed: Effect.runPromise(service.renew(heldAccount(credential))) };
   };
 
   it("stays in use when GitHub takes it on a second look", async () => {
@@ -143,9 +143,9 @@ describe("a refused GitHub token", () => {
   it("is given up unasked once it has expired", async () => {
     const { fetch } = setup(ok);
     const expired = { ...credential, expiresAt: new Date(0) };
-    await expect(
-      Effect.runPromise(adapter.renewAccess(heldAccount(expired))),
-    ).rejects.toBeInstanceOf(CredentialRejected);
+    await expect(Effect.runPromise(service.renew(heldAccount(expired)))).rejects.toBeInstanceOf(
+      CredentialRejected,
+    );
     expect(fetch).not.toHaveBeenCalled();
   });
 

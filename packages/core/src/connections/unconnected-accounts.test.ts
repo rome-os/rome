@@ -34,7 +34,7 @@ describe("removeUnconnectedAccounts", () => {
 
   it("removes a disconnected connection whose accounts take no agent", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register({ ...makePasteTalk().descriptor, connectionKind: "whatsapp" });
+    registry.register({ ...makePasteTalk().descriptor, id: "whatsapp" });
     const conn = await registry.connect("whatsapp");
 
     expect(await removeUnconnectedAccounts(registry)).toEqual([conn.id]);

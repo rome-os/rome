@@ -11,6 +11,7 @@ const workspace = (which: "first" | "second") => ({
 });
 
 export const slackCase: ServiceCase = {
+  kind: "slack_app",
   descriptor: () =>
     makeSlackAppDescriptor({
       readBack: async () => {},

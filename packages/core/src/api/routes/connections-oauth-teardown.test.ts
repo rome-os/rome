@@ -75,7 +75,7 @@ async function makeAuthorizedRegistry(provider: "github" | "google"): Promise<Co
   const registry = new ConnectionRegistry({ repository });
   keepGithubShellCopies(registry, repository);
   for (const p of ["github", "google"] as const) {
-    registry.register(oauthDescriptor(p));
+    registry.register(oauthDescriptor(p), { savedAs: p });
   }
   await importProviderBundle(registry, provider, { accessToken: "tok_live" }, { subject: "1" });
   return registry;

@@ -16,7 +16,7 @@ function harness(answer?: (endpoint: Endpoint) => unknown) {
   let gate: Promise<void> | undefined;
   let entered = () => {};
   let reply: unknown = { code: 0, data: { content: "SYNTHETIC_DOCUMENT_BODY" } };
-  const { descriptor: full } = feishu({
+  const { service: full } = feishu({
     chatSettings: {} as never,
     pressed: async () => false,
     listAgents: () => [],

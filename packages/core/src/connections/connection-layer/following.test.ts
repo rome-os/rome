@@ -1,6 +1,7 @@
 // What `Connections` promises of events, on a made-up service. The registry, the
 // store and Events run for real; only the service's client is a fake.
 
+import type { Service } from "../service-adapter.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
@@ -13,7 +14,7 @@ import { heldConnections } from "../held-connections.js";
 import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import type { EventSource, Progress, ServiceClient } from "../service-adapter.js";
-import type { ConnectionDescriptor, Credential } from "../types.js";
+import type { Credential } from "../types.js";
 import { type NotRun, RomeConnections, type Source, type Status } from "./connections.js";
 
 type Ask = Parameters<ServiceClient["followEvents"]>[0];
@@ -64,48 +65,45 @@ function rome() {
         expiresAt: "never" as const,
       }),
   };
-  const descriptor: ConnectionDescriptor = {
-    connectionKind: "forge",
+  const descriptor: Service = {
+    id: "forge",
+    name: "Forge",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    label: "Forge",
-    serviceId: "forge",
-    adapter: {
-      requestAccess: () => Effect.never,
-      renewAccess: ({ credential }) => Effect.suspend(() => service.renew(credential)),
-      revokeAccess: () => Effect.sync(() => void steps.push("access taken back")),
-      tools: [],
-      events: () => [
-        {
-          name: "push",
-          description: "Somebody pushed.",
-          inputSchema: {
-            type: "object",
-            properties: { repo: { type: "string" }, org: { type: "string" } },
-            required: ["repo"],
-            additionalProperties: false,
-          },
-          isOf: ({ repo }, args) => repo === args.repo,
+    signIn: () => Effect.never,
+    renew: ({ credential }) => Effect.suspend(() => service.renew(credential)),
+    revoke: () => Effect.sync(() => void steps.push("access taken back")),
+    tools: [],
+    events: [
+      {
+        name: "push",
+        description: "Somebody pushed.",
+        inputSchema: {
+          type: "object",
+          properties: { repo: { type: "string" }, org: { type: "string" } },
+          required: ["repo"],
+          additionalProperties: false,
         },
-      ],
-      createClient: ({ credential: { material }, connection: connectionId, broken }) => ({
-        callTool: () => Effect.die("not called"),
-        followEvents: (ask) =>
-          Effect.suspend(() => {
-            const token = broken ? "none" : material.token;
-            const run = { ...ask, token, connectionId, over: false };
-            runs.push(run);
-            return (broken ? Effect.never : service.follow(run)).pipe(
-              Effect.ensuring(
-                Effect.sync(() => {
-                  run.over = true;
-                }),
-              ),
-            );
-          }),
-        close: Effect.void,
-      }),
-    },
+        isOf: ({ repo }, args) => repo === args.repo,
+      },
+    ],
+    open: ({ credential: { material }, connection: connectionId, broken }) => ({
+      callTool: () => Effect.die("not called"),
+      followEvents: (ask) =>
+        Effect.suspend(() => {
+          const token = broken ? "none" : material.token;
+          const run = { ...ask, token, connectionId, over: false };
+          runs.push(run);
+          return (broken ? Effect.never : service.follow(run)).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                run.over = true;
+              }),
+            ),
+          );
+        }),
+      close: Effect.void,
+    }),
   };
   const store = new EventSubscriptionsRepository(db);
   const events = new Events(db);
@@ -552,7 +550,7 @@ it("ends what a disconnected service sends before it gives the access back", asy
 
 it("ends the events of a disconnected service that cannot take access back", async () => {
   const { ask, runs, registry, id, descriptor } = await started();
-  descriptor.adapter!.revokeAccess = undefined;
+  descriptor.revoke = undefined;
   await ask("one", push("a/b"));
   await registry.disconnect(id);
   expect(runs.at(-1)).toMatchObject({ wanted: [], over: true });
@@ -649,8 +647,7 @@ it("gives a listener only the events of its own source and account", async () =>
 
 it("gives nothing to a listener whose source cannot be had", async () => {
   const { hear, tell, descriptor } = await started();
-  const types = descriptor.adapter!.events();
-  descriptor.adapter!.events = () => types.map((type) => ({ ...type, isOf: undefined }));
+  for (const type of descriptor.events ?? []) type.isOf = undefined;
   await hear(push("a/b"));
   const { told, got } = await hear({ ...push("a/b"), args: {} });
   expect(told).toMatchObject([{ state: "broken" }]);

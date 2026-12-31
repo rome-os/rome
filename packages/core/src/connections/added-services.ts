@@ -18,10 +18,10 @@ import { createLogger } from "../logger.js";
 import { makeFiberRuntime } from "./actor/fibers.js";
 import { addedServiceId } from "./added-service-id.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { ServiceAdapter, ServiceTool } from "./service-adapter.js";
+import type { Service, ServiceTool } from "./service-adapter.js";
 import { askUntil } from "./setup/ask-until.js";
 import type { SetupContext, SetupGrant, SetupInteraction } from "./setup/types.js";
-import type { ConnectionDescriptor, Credential, Held } from "./types.js";
+import type { Credential, Held } from "./types.js";
 
 const log = createLogger("connections");
 
@@ -45,8 +45,8 @@ export interface AddedServiceAccess {
     Error,
     Scope.Scope
   >;
-  /** The service that connects so. */
-  adapterOf(its: Pick<ServiceAdapter, "requestAccess">): ServiceAdapter;
+  renew: Service["renew"];
+  open: NonNullable<Service["open"]>;
 }
 
 export interface AddedServices {
@@ -193,7 +193,7 @@ function summaryOf(tools: readonly ServiceTool[]): string {
 }
 
 /** What `credential` can do at `address`, read before either is saved. */
-const toolsAt = (adapter: ServiceAdapter, address: string, credential: Credential) => {
+const toolsAt = (access: AddedServiceAccess, address: string, credential: Credential) => {
   const { host } = new URL(address);
   // No connection has it yet, and the person has not named the account.
   const account: Held = {
@@ -204,12 +204,17 @@ const toolsAt = (adapter: ServiceAdapter, address: string, credential: Credentia
     address,
   };
   return Effect.acquireUseRelease(
-    Effect.sync(() => adapter.createClient(account)),
+    Effect.sync(() => access.open(account)),
     (client) => client.listTools?.() ?? Effect.succeed([]),
     (client) => client.close,
   ).pipe(
     Effect.tapError((error) =>
-      Effect.sync(() => log.warn("a signed-in service did not list its tools", { host, error })),
+      Effect.sync(() =>
+        log.warn("a signed-in service did not list its tools", {
+          host,
+          error: error.cause ?? error,
+        }),
+      ),
     ),
     Effect.mapError(
       () => new Error(`${host} let Rome sign in, but did not say what it can do. Try again.`),
@@ -535,7 +540,7 @@ export class RomeAddedServices implements AddedServices {
   }
 
   /** The kind of `id`, which reaches `url` until its record says otherwise. */
-  #describe(id: string, url: URL): ConnectionDescriptor {
+  #describe(id: string, url: URL): Service {
     const { access, registry } = this.deps;
     const record = () => this.#record(id);
     const firstAddress = () => oldestAddress(record()) ?? url.href;
@@ -554,7 +559,7 @@ export class RomeAddedServices implements AddedServices {
           refused: address === kept && renewed?.state() === "broken",
           adding: !renewed && record() !== null,
         });
-        const tools = yield* ctx.step("list-tools", toolsAt(adapter, address, credential));
+        const tools = yield* ctx.step("list-tools", toolsAt(access, address, credential));
         const grant = (account: string, name?: string): SetupGrant => ({
           credential,
           // The service never says whose it is, so the person names it.
@@ -576,19 +581,19 @@ export class RomeAddedServices implements AddedServices {
       const byName = new Map(accounts.flatMap(({ tools }) => tools.map((t) => [t.name, t])));
       return [...byName.values()];
     };
-    const adapter = access.adapterOf({ requestAccess: connect });
     return {
-      connectionKind: id,
-      serviceId: id,
+      id,
       needsRomeCloud: false,
       get agentSummary() {
         return summaryOf(toolsOfAll());
       },
-      get label() {
+      get name() {
         return record()?.name ?? url.host;
       },
       finishesOn: "web",
-      adapter,
+      signIn: connect,
+      renew: access.renew,
+      open: access.open,
     };
   }
 }

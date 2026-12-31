@@ -3,7 +3,6 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { Deferred, Effect, Exit, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
-import { accessOf } from "../../access.js";
 import { heldAccount, runSetup, driven, fakeKit } from "../../test-fixtures.js";
 import type { SecretRecord } from "../../types.js";
 import {
@@ -140,11 +139,9 @@ describe("Rome's Discord bot connection", () => {
       ...people,
     };
     const descriptor = createDiscordAppDescriptor(deps);
-    expect(descriptor).toMatchObject({ connectionKind: "discord_app", label: "Discord" });
+    expect(descriptor).toMatchObject({ id: "discord", name: "Discord" });
     expect(discordAppMessaging(deps).chatRules).toEqual({ offers: [] });
-    await Effect.runPromise(
-      accessOf(descriptor).revokeAccess!(heldAccount({ material: {}, expiresAt: "never" })),
-    );
+    await Effect.runPromise(descriptor.revoke!(heldAccount({ material: {}, expiresAt: "never" })));
     expect(disconnect).toHaveBeenCalled();
   });
 

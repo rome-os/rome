@@ -21,7 +21,7 @@ function setup(answer: (url: URL, init: RequestInit) => Promise<Response>) {
   const fetch = rs.fn(answer);
   rs.stubGlobal("fetch", fetch);
   const act = acting(
-    oauthDescriptor("shopify").adapter!.createClient(
+    oauthDescriptor("shopify").open!(
       heldAccount(
         {
           material: { accessToken: "shpat_x" },

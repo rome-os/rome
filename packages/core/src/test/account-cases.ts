@@ -3,8 +3,9 @@
 // new kind adds its case here. connections/upgrade.test.ts signs in to those an older
 // version knew.
 
+import type { Service } from "../connections/service-adapter.js";
 import { Effect } from "effect";
-import type { ChatSettingsPort, ConnectionDescriptor } from "../connections/types.js";
+import type { ChatSettingsPort } from "../connections/types.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
 import { CredentialRejected } from "../connections/errors.js";
 import type { MessagingAdapter } from "../connections/messaging/adapter.js";
@@ -86,10 +87,7 @@ interface Shown {
 
 export interface AccountCase {
   kind: string;
-  descriptor(
-    platform: Platform,
-    registry: Pick<ConnectionRegistry, "get" | "heldOf">,
-  ): ConnectionDescriptor;
+  descriptor(platform: Platform, registry: Pick<ConnectionRegistry, "get" | "heldOf">): Service;
   /** What a chat app is registered with beside its descriptor. Its client never
    *  starts here, so it has nothing to reach its platform with. */
   messaging?: MessagingAdapter;

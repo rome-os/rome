@@ -83,9 +83,7 @@ function answer(url: URL): Response {
 beforeEach(() => {
   gmailId = crypto.randomUUID();
   gmailAct = acting(
-    oauthDescriptor("google").adapter!.createClient(
-      heldAccount(credential, { connection: gmailId }),
-    ),
+    oauthDescriptor("google").open!(heldAccount(credential, { connection: gmailId })),
   );
   broken = [];
   missing = [];

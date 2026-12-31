@@ -5,9 +5,9 @@ import type { Effect } from "effect";
 import { z } from "zod";
 import type { MailReader } from "../mail-reader.js";
 import type { PostedEvents } from "../posted-events.js";
-import type { ServiceAdapter } from "../service-adapter.js";
+import type { Service } from "../service-adapter.js";
 import type { SetupInteraction } from "../setup/types.js";
-import type { Account, ConnectionDescriptor, Credential, Held } from "../types.js";
+import type { Account, Credential, Held } from "../types.js";
 
 export interface OAuthKind {
   /** What the sign-in gives, for a provider that says more of the account or the
@@ -16,16 +16,17 @@ export interface OAuthKind {
   accessOf?(signedIn: SignedIn): Effect.Effect<{ credential: Credential; account: Account }, Error>;
   /** Asks what the provider needs before the guardian can be sent to it. */
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
-  serviceId: NonNullable<ConnectionDescriptor["serviceId"]>;
-  agentSummary: ConnectionDescriptor["agentSummary"];
-  /** The service its accounts' tools are of. */
-  adapter(
-    access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
+  id: Service["id"];
+  agentSummary: Service["agentSummary"];
+  /** The renewal, for a provider that needs more than Rome Cloud's. */
+  renewing?(renew: Service["renew"]): Service["renew"];
+  /** What Rome does on its accounts. */
+  works(
     /** For a service that posts its events to Rome. */
     posted: PostedEvents,
     /** Rome Cloud's gateway for the provider, where it has one. */
     gatewayUrl?: string,
-  ): ServiceAdapter;
+  ): Pick<Service, "tools" | "events" | "open">;
   /** Reads the mail of its accounts, for a service that keeps mail. */
   mailReader?: MailReader;
 }

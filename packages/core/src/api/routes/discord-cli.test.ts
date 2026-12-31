@@ -388,8 +388,8 @@ describe("Discord CLI loopback broker routes", () => {
         return answer();
       });
       const { credential, name } = discordAppCase.account("first");
-      const { adapter } = discordAppCase.descriptor();
-      const client = adapter!.createClient(heldAccount(credential));
+      const service = discordAppCase.descriptor();
+      const client = service.open!(heldAccount(credential));
       const routes = discordCliRoutes(
         {
           connections: new RomeConnections({
@@ -403,7 +403,7 @@ describe("Discord CLI loopback broker routes", () => {
                   label: "Discord",
                   account: name,
                   scopes: [],
-                  tools: adapter!.tools!,
+                  tools: service.tools!,
                   receiveEvents: () => Effect.never,
                   callTool: (tool, args) => settled(client.callTool(tool, args)),
                 },

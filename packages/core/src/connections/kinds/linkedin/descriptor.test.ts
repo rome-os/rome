@@ -1,4 +1,3 @@
-import { accessOf } from "../../access.js";
 import { heldAccount, runSetup, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
@@ -43,15 +42,13 @@ describe("connecting LinkedIn", () => {
     const probes = rs.fn(async (_args: string[]) => answer());
     const openLoginTab = rs.fn(async () => true);
     const show = rs.fn();
-    const setup = accessOf(
-      createLinkedInDescriptor({
-        syncSinkOf: () => ({}) as LinkedInSyncSink,
-        minIntervalMs: 60_000,
-        maxIntervalMs: 60_000,
-        browsers: sharedBrowser(fakeOpencli(probes), openLoginTab),
-        clock: time,
-      }),
-    ).requestAccess;
+    const setup = createLinkedInDescriptor({
+      syncSinkOf: () => ({}) as LinkedInSyncSink,
+      minIntervalMs: 60_000,
+      maxIntervalMs: 60_000,
+      browsers: sharedBrowser(fakeOpencli(probes), openLoginTab),
+      clock: time,
+    }).signIn;
     const outcome = runSetup(setup!, { show }, { signal: cancel.signal }).then(
       (grant) => ({ grant }),
       (error: unknown) => ({ error }),
@@ -96,20 +93,16 @@ describe("connecting LinkedIn", () => {
     const minute = 60_000;
     const time = clock();
     let probes = 0;
-    const setup = accessOf(
-      createLinkedInDescriptor({
-        syncSinkOf: () => ({}) as LinkedInSyncSink,
-        minIntervalMs: minute,
-        maxIntervalMs: minute,
-        // The check before the wait answers at once, each later probe in 90 s.
-        browsers: sharedBrowser(() =>
-          Effect.suspend(() =>
-            Effect.delay(Effect.succeed(signedOut), probes++ === 0 ? 0 : 90_000),
-          ),
-        ),
-        clock: time,
-      }),
-    ).requestAccess;
+    const setup = createLinkedInDescriptor({
+      syncSinkOf: () => ({}) as LinkedInSyncSink,
+      minIntervalMs: minute,
+      maxIntervalMs: minute,
+      // The check before the wait answers at once, each later probe in 90 s.
+      browsers: sharedBrowser(() =>
+        Effect.suspend(() => Effect.delay(Effect.succeed(signedOut), probes++ === 0 ? 0 : 90_000)),
+      ),
+      clock: time,
+    }).signIn;
     let ended = false;
     const outcome = runSetup(setup!, { show: () => {} }).catch(() => {
       ended = true;
@@ -135,14 +128,12 @@ describe("connecting LinkedIn", () => {
 describe("renewing the LinkedIn session", () => {
   const renewOn = (answer: OpencliResult) =>
     Effect.runPromise(
-      accessOf(
-        createLinkedInDescriptor({
-          syncSinkOf: () => ({}) as LinkedInSyncSink,
-          minIntervalMs: 60_000,
-          maxIntervalMs: 60_000,
-          browsers: sharedBrowser(fakeOpencli(async () => answer)),
-        }),
-      ).renewAccess(heldAccount(cred)),
+      createLinkedInDescriptor({
+        syncSinkOf: () => ({}) as LinkedInSyncSink,
+        minIntervalMs: 60_000,
+        maxIntervalMs: 60_000,
+        browsers: sharedBrowser(fakeOpencli(async () => answer)),
+      }).renew(heldAccount(cred)),
     );
 
   it("needs a new sign-in only when the browser is signed out", async () => {

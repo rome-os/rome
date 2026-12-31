@@ -31,6 +31,7 @@
 import { Effect } from "effect";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import { EMAIL_SETTINGS_KEY, EmailAdapter, type EmailInboxCoordinates } from "./email.js";
+import type { Service } from "../../service-adapter.js";
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
 import type { MailProvider } from "./rome-cloud-mail.js";
 import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
@@ -38,7 +39,7 @@ import type { SetupFn } from "../../setup/types.js";
 import { Disconnected, GrantNotWanted } from "../../errors.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
-import type { Account, AuthScheme, ConnectionDescriptor, Credential } from "../../types.js";
+import type { Account, Credential } from "../../types.js";
 import { EMAIL_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 /** The grant material (grant table): exactly the
@@ -70,18 +71,6 @@ export interface EmailDescriptorDeps {
    * need to supply it.
    */
   onAdapterBuilt?: (adapter: Pick<EmailAdapter, "getAddress">) => void;
-}
-
-/**
- * The grant scheme. Grant is setup-driven: the generic
- * setup surface pumps `makeEmailSetup` and performs the terminal
- * grant. A refused or rotated secret needs fresh provisioning, not a
- * headless renewal.
- */
-function emailInboxScheme(): AuthScheme {
-  return {
-    renew: guardianOnly,
-  };
 }
 
 /** The narrow settings surface the email setup writes its pure-config row
@@ -226,25 +215,22 @@ export async function autoConnectEmail(deps: {
  * dependencies (Rome Cloud mail client, settings repo) so the
  * wire stage can thread them from index.ts where they're constructed.
  */
-export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescriptor {
-  const inboxScheme = emailInboxScheme();
-  // The one-click provision setup: confirm (the Connect click) →
-  // provision the Rome Cloud inbox → single terminal write of the provisioned
-  // coordinates + account.
-  inboxScheme.setup = throughRomeCloud(
-    makeEmailSetup({
-      provision: () => deps.provider.provision(),
-      settings: deps.settingsRepo,
-    }),
-  );
-
+export function makeEmailDescriptor(deps: EmailDescriptorDeps): Service {
   return {
-    connectionKind: "email",
+    id: "email",
     needsRomeCloud: true,
-    label: "Rome Email",
+    name: "Rome Email",
     agentSummary:
       "Rome's own address, which people write to and Rome answers. It is not the guardian's mailbox.",
-    auth: inboxScheme,
+    // Provisions the inbox and saves where it is.
+    signIn: throughRomeCloud(
+      makeEmailSetup({
+        provision: () => deps.provider.provision(),
+        settings: deps.settingsRepo,
+      }),
+    ),
+    // A refused or rotated secret needs a fresh inbox.
+    renew: guardianOnly,
   };
 }
 

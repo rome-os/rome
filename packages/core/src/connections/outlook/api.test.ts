@@ -14,7 +14,7 @@ const message = {
 /** An open mailbox, as Rome calls it. */
 const mailbox = () =>
   acting(
-    oauthDescriptor("microsoft").adapter!.createClient(
+    oauthDescriptor("microsoft").open!(
       heldAccount({
         material: { accessToken: "test-token" },
         expiresAt: "never",

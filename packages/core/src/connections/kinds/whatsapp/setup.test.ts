@@ -154,7 +154,7 @@ describe("WhatsApp setup discovery", () => {
       openSocket: fakeWhatsApp().openSocket,
     });
     return {
-      getDescriptor: (connectionKind) => (connectionKind === "whatsapp" ? descriptor : null),
+      wholeService: (connectionKind) => (connectionKind === "whatsapp" ? descriptor : null),
       messagingOf: () => null,
       // Never reached: no phone scans the QR in the discovery test,
       // so the setup never grants. Present only to satisfy SetupRegistry.

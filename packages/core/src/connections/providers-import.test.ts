@@ -43,7 +43,8 @@ function makeRegistry(
   providers: OAuthProvider[] = ["github", "google"],
 ): ConnectionRegistry {
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-  for (const provider of providers) registry.register(oauthDescriptor(provider));
+  for (const provider of providers)
+    registry.register(oauthDescriptor(provider), { savedAs: provider });
   return registry;
 }
 
@@ -235,7 +236,7 @@ describe("importProviderBundle records the account", () => {
       },
       { subject: "s", displayName: "u", email: "u@g.com" },
     );
-    // Boot: load() keeps it; the renewal pass renews once (romeCloudOAuth
+    // Boot: load() keeps it; the renewal pass renews once (renewThroughRomeCloud
     // is refused) → the grant degrades.
     const registry2 = makeRegistry(db);
     await registry2.load();

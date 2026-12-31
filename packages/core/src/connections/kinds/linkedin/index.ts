@@ -31,5 +31,5 @@ export function linkedin(given: Omit<LinkedInDescriptorDeps, "browsers">): KindM
   // One set, so the sign-in and the messaging hold the same browsers.
   const browsers = makeLinkedInBrowsers({ dir: join(getProfileDir(), "linkedin-browsers") });
   const deps = { ...given, browsers };
-  return { descriptor: createLinkedInDescriptor(deps), messaging: linkedinMessaging(deps) };
+  return { service: createLinkedInDescriptor(deps), messaging: linkedinMessaging(deps) };
 }

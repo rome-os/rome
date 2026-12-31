@@ -16,14 +16,15 @@
 import { Effect } from "effect";
 import { Bot, GrammyError } from "grammy";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
+import type { Service } from "../../service-adapter.js";
 import type { ChatId } from "../../types.js";
 import { TelegramAdapter, type CreateTelegramBot } from "./telegram.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { promised } from "../../promised.js";
-import { pasted } from "../../schemes.js";
+import { guardianOnly } from "../../schemes.js";
 import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn } from "../../setup/types.js";
-import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord } from "../../types.js";
+import type { ProfileDisplay, ProfileRecord } from "../../types.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 /**
@@ -128,21 +129,21 @@ export function makeTelegramSetup(deps: {
  * drive the grammy transport without hitting the network; the setup
  * seams default to the real getMe probe.
  */
-export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): ConnectionDescriptor {
+export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Service {
   const createBot: CreateTelegramBot = deps.createBot ?? ((token) => new Bot(token));
   const probeBotIdentity =
     deps.probeBotIdentity ?? ((token, signal) => pingTelegramIdentity(createBot, token, signal));
-  const botScheme = pasted(makeTelegramSetup({ probeBotIdentity }));
 
   return {
-    connectionKind: "telegram",
-    label: "Telegram bot",
+    id: "telegram",
+    name: "Telegram bot",
     needsRomeCloud: false,
     agentSummary:
       "A bot that people message, and Rome answers. It cannot read the guardian's own Telegram chats.",
     // Finished on the dashboard: its setup asks for the bot's token in a form.
     finishesOn: "web",
-    auth: botScheme,
+    signIn: makeTelegramSetup({ probeBotIdentity }),
+    renew: guardianOnly,
   };
 }
 

@@ -26,7 +26,7 @@ it.each([
     const codes = accountCodeContext(db);
     const person = await createIdentity(db).createPerson({ accounts: [] });
     const { code } = await accountCodeIssued(codes, person.id);
-    const { adapter } = makeSlackAppDescriptor({
+    const service = makeSlackAppDescriptor({
       api: createSlackAppWebApi("https://slack.test", {
         http: fakeWorker(({ url }) =>
           url.endsWith("users.info")
@@ -42,7 +42,7 @@ it.each([
       depositUrl: async () => null,
       readBack: accountCodeReadBack({ codes }).messages,
     });
-    const client = adapter!.createClient(
+    const client = service.open!(
       heldAccount({
         material: { teamId: "T_A", botUserId: "U_BOT", depositKey: "key" },
         expiresAt: "never",

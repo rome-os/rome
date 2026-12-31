@@ -50,6 +50,7 @@ async function rome() {
       nameOf: async () => undefined,
     }),
     {
+      savedAs: "discord_app",
       messaging: discordAppMessaging({
         cloud: {
           bindings: () => Effect.succeed({ servers: [], users: [] }),

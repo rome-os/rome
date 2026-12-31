@@ -11,7 +11,7 @@ import {
 import { Clock, Effect } from "effect";
 import { CredentialRejected, RenewalUnavailable } from "../errors.js";
 import { guardianOnly } from "../schemes.js";
-import type { ServiceAdapter } from "../service-adapter.js";
+import type { Service } from "../service-adapter.js";
 import type { Credential, SecretRecord } from "../types.js";
 import { fetchUntil } from "./server.js";
 
@@ -65,7 +65,7 @@ const ENDED: ReadonlySet<string> = new Set([
   OAuthErrorCode.UnauthorizedClient,
 ]);
 
-export const renewAccess: ServiceAdapter["renewAccess"] = ({ credential }) => {
+export const renew: Service["renew"] = ({ credential }) => {
   const { refreshToken, issuer, clientId, clientSecret, clientAuthMethod, resource } =
     credential.material;
   if (!refreshToken || !issuer || !clientId) return guardianOnly();

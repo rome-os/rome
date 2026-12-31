@@ -964,7 +964,7 @@ async function main() {
           interact,
           ctx,
         ),
-      adapterOf: remoteMcp,
+      ...remoteMcp,
     },
   });
   const channelOf = recordedChannelOf(channelRecords, talks);
@@ -3178,7 +3178,7 @@ async function main() {
     }),
   ];
   for (const kind of connectionKinds) {
-    if (kind.descriptor) connectionRegistry.register(kind.descriptor, kind);
+    if (kind.service) connectionRegistry.register(kind.service, kind);
   }
   addedServices.registerAll();
   // A delivery settles once Chats has the message on record (MessagingClient.receive).
