@@ -6,17 +6,6 @@
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-rs.mock("../../connections/oauth/github-shell-integration.js", () => ({
-  syncGithubShellIntegrationForProvider: rs.fn(async () => {}),
-  clearGithubShellIntegrationForProvider: rs.fn(async () => {}),
-}));
-rs.mock("../../connections/oauth/provider-token-files.js", () => ({
-  syncOtherGithubTokenFiles: rs.fn(async () => {}),
-  githubTokenUsage: rs.fn(() => []),
-  syncProviderTokenFile: rs.fn(async () => {}),
-  clearProviderTokenFile: rs.fn(async () => {}),
-}));
-
 import { makeOAuthProviderDescriptor } from "../../connections/oauth/descriptor.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";

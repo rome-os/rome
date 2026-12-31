@@ -4,11 +4,12 @@
 import { describe, expect, it } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
 import { AccountAlreadyConnectedError } from "./errors.js";
+import type { CredentialCopies } from "./credential-copies.js";
 import { oauthDescriptor } from "./oauth/test-descriptor.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
-import { makePasteTalk } from "./test-fixtures.js";
-import type { Credential, GrantCustody } from "./types.js";
+import { copying, makePasteTalk } from "./test-fixtures.js";
+import type { Credential } from "./types.js";
 
 const credential: Credential = { material: { accessToken: "t" }, expiresAt: "never" };
 
@@ -17,7 +18,7 @@ type Github = "github" | "github_app";
 function setupRegistry() {
   const order: string[] = [];
   let releaseClear: () => void = () => {};
-  const custody: GrantCustody = {
+  const copies: CredentialCopies = {
     async sync() {
       order.push("sync");
     },
@@ -30,8 +31,8 @@ function setupRegistry() {
   };
   const db = createTestDb();
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db.db) });
-  for (const kind of ["github", "github_app"] as const)
-    registry.register({ ...oauthDescriptor(kind), custody });
+  for (const kind of ["github", "github_app"] as const) registry.register(oauthDescriptor(kind));
+  copying(registry, copies, ["github", "github_app"]);
   return {
     ...db,
     registry,

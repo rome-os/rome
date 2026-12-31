@@ -19,22 +19,6 @@ import { runSetup } from "../test-fixtures.js";
 
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
-// The descriptor's custody hook writes the tmpfs token file + spawns `gh` off
-// every authorized/revoke transition. These tests exercise grant state, not
-// custody, so stub both custody libs to keep them off the real disk / `gh`
-// binary (which would clobber a developer's real gh auth on revoke). Custody
-// firing itself is covered in registry-lifecycle.test.ts.
-rs.mock("./github-shell-integration.js", () => ({
-  syncGithubShellIntegrationForProvider: rs.fn(async () => {}),
-  clearGithubShellIntegrationForProvider: rs.fn(async () => {}),
-}));
-rs.mock("./provider-token-files.js", () => ({
-  syncOtherGithubTokenFiles: rs.fn(async () => {}),
-  githubTokenUsage: rs.fn(() => []),
-  syncProviderTokenFile: rs.fn(async () => {}),
-  clearProviderTokenFile: rs.fn(async () => {}),
-}));
-
 import type { OAuthProvider } from "./oauth-providers.js";
 import { createTestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";

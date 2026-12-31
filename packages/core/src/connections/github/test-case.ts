@@ -5,7 +5,7 @@ const user = { path: "/user", method: "GET" };
 
 const githubCase = (kind: "github" | "github_app"): ServiceCase => ({
   // Without the shell's sign-in, which would ask github.com about a fake token.
-  descriptor: () => ({ ...oauthDescriptor(kind), custody: undefined }),
+  descriptor: () => oauthDescriptor(kind),
   account: (which) => ({
     credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },
     profile: { subject: `id-${which}`, login: which, email: `${which}@example.com` },

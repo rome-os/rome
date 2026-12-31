@@ -1,6 +1,7 @@
 import { chmod, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { CopiedAccount, ProfileRecord, SecretRecord } from "../types.js";
+import type { CopiedAccount } from "../credential-copies.js";
+import type { ProfileRecord, SecretRecord } from "../types.js";
 import { createLogger } from "../../logger.js";
 import type { OAuthProvider } from "./oauth-providers.js";
 
@@ -11,10 +12,10 @@ const log = createLogger("provider-token-files");
  *
  * GitHub's credential must be shared with a consumer that can't read core's
  * grant ledger: the in-container shell `gh`/`git` wrappers. The sanctioned
- * channel for that is a file on the shared `/run/rome` tmpfs, and its contents are a pure function of grant state: the
- * connection store (`connection-store.ts`) drives `syncProviderTokenFile` /
- * `clearProviderTokenFile` after each committed save, so the atomic-write discipline
- * and the on-disk shape both live in exactly one place.
+ * channel for that is a file on the shared `/run/rome` tmpfs, and its contents are a pure
+ * function of grant state: the keeper of the copies (`../github/shell-copies.ts`) drives
+ * `syncProviderTokenFile` / `clearProviderTokenFile` after each committed save, so the
+ * atomic-write discipline and the on-disk shape both live in exactly one place.
  */
 
 const DEFAULT_TOKEN_DIR = "/run/rome";
@@ -158,8 +159,8 @@ export function githubTokenUsage(
 }
 
 /**
- * Read the GitHub access token from its on-disk token file — the custody
- * artifact the shell's `gh`/`git` also read. The file is a bare access-token
+ * Read the GitHub access token from its on-disk token file — the
+ * copy the shell's `gh`/`git` also read. The file is a bare access-token
  * line, returned trimmed.
  *
  * An absent file (ENOENT) → `null`: the grant is not connected, degraded, or
