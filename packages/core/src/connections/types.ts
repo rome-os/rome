@@ -139,7 +139,7 @@ export interface AuthScheme {
 }
 
 /** A live capability can remain unlocked while its provider transport is
- * temporarily impaired (for example, LinkedIn polls that keep failing while
+ * temporarily impaired (for example, polls that keep failing while
  * the session stays signed in). This is runtime-only health: it must not mutate grant custody or
  * remove the caller-facing capability handle. */
 export interface CapabilityDegradation {
@@ -227,7 +227,7 @@ export interface MailboxContents {
 export type MailboxRead = "not_mine" | "rejected" | MailboxContents;
 
 /** A capability's own state, kept beside its grant: one per grant, which
- *  today only a messaging client keeps (WhatsApp's, Slack's and Discord's apps'). */
+ *  today only a messaging client keeps. */
 export interface PrivateState {
   /** What was last saved, or null. */
   readonly load: Effect.Effect<SecretRecord | null, Error>;
@@ -244,7 +244,7 @@ export interface RuntimeKit {
   /** What the sign-in gave of the account, as the ledger keeps it. */
   readonly profile: ProfileRecord;
   /** What the capabilities keep for themselves while they run, such as
-   *  WhatsApp's session keys or a cached key: the grant never changes with
+   *  session keys or a cached key: the grant never changes with
    *  it. It belongs to the grant they were built on, so a new grant starts
    *  without it, and a save once that grant is gone does nothing. */
   readonly privateState: PrivateState;
@@ -346,9 +346,9 @@ export type ConnectionDescriptor = KindDeclaration &
         /** The outside service the kind connects, for a kind whose accounts have
          *  tools. It says how to connect and renew, so the kind has no `auth`. */
         adapter: ServiceAdapter;
-        /** The service's id, which leads the name of each of its tools: `gmail`.
+        /** The service's id, which leads the name of each of its tools.
          *  Never changes, as routines store it. Two kinds that reach one service
-         *  have the same one, as GitHub's do. */
+         *  have the same one. */
         serviceId: string;
         /** Where that service is reached, or how the stored profile says it. */
         address: string | ((profile: ProfileRecord) => string);
@@ -366,7 +366,7 @@ export type ConnectionDescriptor = KindDeclaration &
 
 interface KindDeclaration {
   connectionKind: string;
-  /** The kind's display name, as a person reads it ("GitHub"). A connection's
+  /** The kind's display name, as a person reads it. A connection's
    *  own `label` is the kind id until someone renames it, so surfaces that name
    *  a service read this instead. A kind that leaves it unset shows its id. */
   label?: string;
@@ -436,9 +436,8 @@ interface KindDeclaration {
    *  setup it cannot finish nor disconnects what it cannot connect. Absent,
    *  any client finishes it. Vocabulary: docs/design/connections.md. */
   finishesOn?: FinishesOn;
-  /** True when Rome Cloud connects this kind (Email's address, Rome's Slack
-   *  and Discord apps, Agents), so a Rome not linked to Rome Cloud cannot connect it
-   *  and the list says why. */
+  /** True when Rome Cloud connects this kind, so a Rome not linked to Rome Cloud
+   *  cannot connect it and the list says why. */
   needsRomeCloud?: boolean;
   /** True when the kind's account is Rome's own, such as Rome's mail address, and
    *  nobody signs in to it. Rome holds one. The guardian can add any number of
