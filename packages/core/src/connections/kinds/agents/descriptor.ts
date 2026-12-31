@@ -17,6 +17,7 @@
 import { Effect } from "effect";
 import { type ChatId, SendRefused } from "@rome-os/app-runtime";
 import { saveIncomingAttachmentPayloads } from "../../inbound/attachment-files.js";
+import type { Listing } from "../../listing.js";
 import type * as connections from "../../messaging/message.js";
 import { messageAsText, refuseUnshownParts } from "../../outbound/send-refusals.js";
 import { z } from "zod";
@@ -39,6 +40,7 @@ import {
 } from "../../messaging/adapter.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
+import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
   AuthScheme,
@@ -194,7 +196,7 @@ function agentsScheme(client: AgentMessagingClient): AuthScheme {
           isRejectedToken(error) ? guardianOnly(cred) : Effect.succeed(cred),
         ),
       ),
-    setup: makeAgentsSetup(client),
+    setup: throughRomeCloud(makeAgentsSetup(client)),
   };
 }
 
@@ -322,16 +324,17 @@ export const agentsMessagingAdapter = (client: AgentMessagingClient) =>
     }),
   });
 
+export const AGENTS_LISTING: Listing = {
+  needsRomeCloud: true,
+};
+
 export function makeAgentsDescriptor(
   client: AgentMessagingClient = createRomeCloudAgentsClient(),
 ): ConnectionDescriptor {
   return {
     connectionKind: AGENTS_KIND,
-    needsRomeCloud: true,
     romesOwnAccount: true,
     label: "Agents",
-    // Not offered in the Connections list for now, connected or not.
-    unlisted: true,
     reviveProfile: (record) => reviveAgentsProfile(record),
     // The agent Rome Cloud assigned this Rome.
     accountIdOf: (record) => (typeof record.agentId === "string" && record.agentId) || null,

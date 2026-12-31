@@ -31,6 +31,7 @@
 
 import { Deferred, Effect, FiberHandle } from "effect";
 import { z } from "zod";
+import type { Listing } from "../../listing.js";
 import { messagingAdapter } from "../../messaging/adapter.js";
 import type { ChatId } from "../../types.js";
 import { createLogger } from "../../../logger.js";
@@ -252,6 +253,13 @@ function faultOf(error: WhatsAppLinkError): CredentialRejected | Disconnected {
     : new Disconnected(error);
 }
 
+export const WHATSAPP_LISTING: Listing = {
+  agentSummary: "Reads the guardian's own WhatsApp chats, and sends messages as them.",
+  // The setup shows a QR code that WhatsApp on the guardian's phone scans, which
+  // that phone cannot do from its own screen.
+  finishesOn: "computer",
+};
+
 /**
  * Build the WhatsApp descriptor. `deps` carries the store sink + guardian-map
  * callback (kit has no store access), threaded from index.ts at registration.
@@ -263,10 +271,6 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
   return {
     connectionKind: "whatsapp",
     label: "WhatsApp",
-    agentSummary: "Reads the guardian's own WhatsApp chats, and sends messages as them.",
-    // Finished on a computer: its setup shows a QR code that WhatsApp on the
-    // guardian's phone scans, which that phone cannot do from its own screen.
-    finishesOn: "computer",
     reviveProfile: (record) => reviveWhatsAppProfile(record),
     accountIdOf: (record) => (typeof record.jid === "string" && record.jid) || null,
     grant: "session",

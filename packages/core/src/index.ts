@@ -11,7 +11,7 @@ import {
   readConnectionsHeader,
   registryServices,
 } from "./core/connections-header.js";
-import { canStartConnecting, offersKind } from "./connections/offered-kinds.js";
+import { canStartConnecting, offersKind } from "./api/offered-kinds.js";
 import { kindOffered } from "./api/kinds-on-trial.js";
 import { installedAppsBlock } from "./core/installed-apps.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
@@ -3182,7 +3182,7 @@ async function main() {
     }),
   ];
   for (const kind of connectionKinds) {
-    if (kind.descriptor) connectionRegistry.register(kind.descriptor);
+    if (kind.descriptor) connectionRegistry.register(kind.descriptor, kind);
   }
   addedServices.registerAll();
   // A delivery settles once Chats has the message on record (MessagingClient.receive).

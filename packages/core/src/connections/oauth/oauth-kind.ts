@@ -3,6 +3,7 @@
 
 import type { Effect } from "effect";
 import { z } from "zod";
+import type { Listing } from "../listing.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
 import type { SetupInteraction } from "../setup/types.js";
@@ -23,8 +24,8 @@ export interface OAuthKind {
   /** Asks what the provider needs before the guardian can be sent to it. */
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
   oldCalls?: ConnectionDescriptor["oldCalls"];
+  listing: Listing;
   serviceId: NonNullable<ConnectionDescriptor["serviceId"]>;
-  agentSummary: NonNullable<ConnectionDescriptor["agentSummary"]>;
   /** The service its accounts' tools are of. */
   adapter(
     access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,

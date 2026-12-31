@@ -246,9 +246,6 @@ describe("the LINE kind", () => {
       testDb.close();
     }
   });
-  it("is finished on the dashboard, whose form asks for the channel's id and secret", () => {
-    expect(createLineDescriptor({ webhookUrl: async () => null }).finishesOn).toBe("web");
-  });
 });
 
 describe("the LINE talker", () => {

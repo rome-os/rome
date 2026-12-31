@@ -29,11 +29,13 @@
 // make the same write without the click (`autoConnectEmail`).
 
 import { Effect } from "effect";
+import type { Listing } from "../../listing.js";
 import { messagingAdapter } from "../../messaging/adapter.js";
 import { EMAIL_SETTINGS_KEY, EmailAdapter, type EmailInboxCoordinates } from "./email.js";
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
 import type { MailProvider } from "./rome-cloud-mail.js";
 import { z } from "zod";
+import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import { Disconnected, GrantNotWanted } from "../../errors.js";
 import { promised } from "../../promised.js";
@@ -258,6 +260,12 @@ export async function autoConnectEmail(deps: {
   return true;
 }
 
+export const EMAIL_LISTING: Listing = {
+  agentSummary:
+    "Rome's own address, which people write to and Rome answers. It is not the guardian's mailbox.",
+  needsRomeCloud: true,
+};
+
 /**
  * Build the Email descriptor. `deps` carries the adapter's runtime
  * dependencies (Rome Cloud mail client, settings repo) so the
@@ -268,18 +276,17 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
   // The one-click provision setup: confirm (the Connect click) →
   // provision the Rome Cloud inbox → single terminal write of the provisioned
   // coordinates + address profile.
-  inboxScheme.setup = makeEmailSetup({
-    provision: () => deps.provider.provision(),
-    settings: deps.settingsRepo,
-  });
+  inboxScheme.setup = throughRomeCloud(
+    makeEmailSetup({
+      provision: () => deps.provider.provision(),
+      settings: deps.settingsRepo,
+    }),
+  );
 
   return {
     connectionKind: "email",
-    needsRomeCloud: true,
     romesOwnAccount: true,
     label: "Rome Email",
-    agentSummary:
-      "Rome's own address, which people write to and Rome answers. It is not the guardian's mailbox.",
     reviveProfile: (record) => reviveEmailProfile(record),
     accountIdOf: (record) => (typeof record.address === "string" && record.address) || null,
     grant: "inbox",

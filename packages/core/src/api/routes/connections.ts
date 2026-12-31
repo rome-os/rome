@@ -55,7 +55,7 @@ import { ChannelRecordsRepository } from "../../db/repositories/channel-records.
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
 import { remoteMcpOffered, kindOffered } from "../kinds-on-trial.js";
-import { offersKind } from "../../connections/offered-kinds.js";
+import { isUnlisted, offersKind } from "../offered-kinds.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
@@ -211,11 +211,13 @@ interface GrantDetailView {
 }
 
 function connectHint(
-  descriptor: ConnectionDescriptor | null,
+  registry: ConnectionRegistry,
   connectionKind: string,
   state: ConnectionState | null,
 ): ConnectHint | null {
-  const unavailableReason = descriptor?.needsRomeCloud ? romeCloudUnavailableReason() : null;
+  const unavailableReason = registry.listingOf(connectionKind).needsRomeCloud
+    ? romeCloudUnavailableReason()
+    : null;
   if (unavailableReason) return { url: null, available: false, unavailableReason };
   if (!isOAuthProvider(connectionKind)) return null;
   // A broken connection is repaired, not started over: the link says so. Beside an
@@ -309,11 +311,7 @@ function buildConnectionView(
     grants,
     display,
     capabilities: wireCapabilities(conn.status()),
-    connect: connectHint(
-      registry.getDescriptor(conn.connectionKind) ?? null,
-      conn.connectionKind,
-      conn.state(),
-    ),
+    connect: connectHint(registry, conn.connectionKind, conn.state()),
     connectsThrough: connectsThrough(conn.connectionKind),
     setups: activeSetups(setupOf, conn.id, Object.keys(grants)),
     channel: channel?.id ?? null,
@@ -370,6 +368,7 @@ async function serializeConnection(
  *  unauthorized, every declared capability needs-auth — without writing a row:
  *  minting stays in the connect setup. */
 function placeholderView(
+  registry: ConnectionRegistry,
   connectionKind: string,
   descriptor: ConnectionDescriptor,
   setupOf: SetupLookup,
@@ -396,7 +395,7 @@ function placeholderView(
       chat: capStatus("messaging"),
       act: capStatus("actor"),
     }),
-    connect: connectHint(descriptor, connectionKind, null),
+    connect: connectHint(registry, connectionKind, null),
     connectsThrough: connectsThrough(connectionKind),
     setups: activeSetups(setupOf, connectionKind, [descriptor.grant]),
     channel: null,
@@ -426,7 +425,7 @@ async function placeholderViews(
     .filter((_, index) => offered[index])
     .map((connectionKind) => {
       const descriptor = registry.getDescriptor(connectionKind);
-      return descriptor ? placeholderView(connectionKind, descriptor, setupOf) : null;
+      return descriptor ? placeholderView(registry, connectionKind, descriptor, setupOf) : null;
     })
     .filter((view): view is ConnectionViewBase => view !== null);
 }
@@ -586,8 +585,8 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
           // One that is being disconnected takes no other account.
           return addsByUrl && has && !added.open;
         },
-        finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
-      }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
+        finishesOn: (kind) => registry.listingOf(kind).finishesOn,
+      }).filter((entry) => !isUnlisted(entry.kind)),
       ...(await otherKinds).flat(),
     ];
     // What each kind does is written here, in the reader's language, so no

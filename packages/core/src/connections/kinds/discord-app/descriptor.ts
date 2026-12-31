@@ -5,12 +5,14 @@ import type { Community } from "@rome/api-types/connection-kinds";
 import { Clock, Effect, Latch } from "effect";
 import { z } from "zod";
 import { createLogger } from "../../../logger.js";
+import type { Listing } from "../../listing.js";
 import { CredentialRejected, NotTakenBack } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { headerOf } from "../../mailbox.js";
 import { type MessagingClient, messagingAdapter } from "../../messaging/adapter.js";
+import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
 import type {
@@ -173,16 +175,19 @@ export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
   });
 }
 
+export const DISCORD_APP_LISTING: Listing = {
+  agentSummary:
+    "Reads channels and sends messages as Rome's own bot, only in the servers and direct messages it is in.",
+  needsRomeCloud: true,
+  // The bot is of use only once it is in a server, and only the dashboard's page adds it to one.
+  finishesOn: "web",
+};
+
 export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): ConnectionDescriptor {
   return {
     connectionKind: DISCORD_APP_KIND,
-    needsRomeCloud: true,
     romesOwnAccount: true,
     label: "Discord",
-    agentSummary:
-      "Reads channels and sends messages as Rome's own bot, only in the servers and direct messages it is in.",
-    // Finished on the dashboard: the bot is of use only once it is in a server, and only the dashboard's page adds it to one.
-    finishesOn: "web",
     reviveProfile: (record) => toDiscordAppDisplay(discordAppGrantProfileSchema.parse(record)),
     accountIdOf: (record: ProfileRecord) =>
       typeof record.botId === "string" && record.botId ? record.botId : null,
@@ -197,7 +202,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     serviceId: "discord",
     adapter: discordAppServiceAdapter(
       {
-        requestAccess: makeDiscordAppSetup(deps),
+        requestAccess: throughRomeCloud(makeDiscordAppSetup(deps)),
         // Access comes through the setup only. A refused token needs the setup again.
         renewAccess: (_address, credential) => guardianOnly(credential),
         // Every binding of this instance goes at the Worker, and the bot leaves

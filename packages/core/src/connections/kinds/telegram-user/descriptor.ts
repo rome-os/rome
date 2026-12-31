@@ -36,6 +36,7 @@
 
 import { Effect, type Scope } from "effect";
 import { z } from "zod";
+import type { Listing } from "../../listing.js";
 import { messagingAdapter } from "../../messaging/adapter.js";
 import {
   isTelegramUserSessionRejected,
@@ -318,6 +319,12 @@ const refusalOr = (error: Error): Error =>
     ? new CredentialRejected({ grant: "session", cause: error })
     : error;
 
+export const TELEGRAM_USER_LISTING: Listing = {
+  agentSummary: "Reads the guardian's own Telegram chats and groups, and sends messages as them.",
+  // The setup asks for the app's id, a phone number and a login code in forms.
+  finishesOn: "web",
+};
+
 /** Build the Telegram-user descriptor. */
 export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): ConnectionDescriptor {
   const probeIntervalMs = deps.probeIntervalMs ?? TELEGRAM_USER_SESSION_PROBE_INTERVAL_MS;
@@ -328,9 +335,6 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
   return {
     connectionKind: "telegram_user",
     label: "Telegram account",
-    agentSummary: "Reads the guardian's own Telegram chats and groups, and sends messages as them.",
-    // Finished on the dashboard: its setup asks for the app's id, a phone number and a login code in forms.
-    finishesOn: "web",
     reviveProfile: (record) => reviveTelegramUserProfile(record),
     accountIdOf: (record) => (typeof record.userId === "string" && record.userId) || null,
     link: "delegate",

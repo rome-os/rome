@@ -446,23 +446,17 @@ describe("GET /connections", () => {
 
   it("offers no placeholder for a deprecated kind, and still lists one already connected", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const telegram = makePasteTalkWithProfile();
-    registry.register({ ...telegram.descriptor, deprecated: true });
-    registry.register({ ...makeBotAll().descriptor, deprecated: true });
-    const tg = await registry.connect("fake-telegram", "Telegram");
-    await registry.giveGrant("fake-telegram", tg.id, "bot", telegram.validCredential());
+    const bot = makePasteTalkWithProfile();
+    registry.register({ ...bot.descriptor, connectionKind: "discord" });
+    const list = async () => (await makeApp(registry).request("/connections")).json();
+    expect(await list()).toMatchObject({ connections: [], kinds: [] });
 
-    const res = await makeApp(registry).request("/connections");
-    const { connections, kinds } = await res.json();
+    const { id } = await registry.giveGrant("discord", undefined, "bot", bot.validCredential());
 
-    expect(
-      connections.map((c: { connectionKind: string; id: string | null }) => [
-        c.connectionKind,
-        c.id,
-      ]),
-    ).toEqual([["fake-telegram", tg.id]]);
+    const { connections, kinds } = await list();
+    expect(connections.map((c: { id: string | null }) => c.id)).toEqual([id]);
     // Nor another account of it.
-    expect(kinds).toEqual([expect.objectContaining({ kind: "fake-telegram", connect: null })]);
+    expect(kinds).toEqual([expect.objectContaining({ kind: "discord", connect: null })]);
   });
 
   it("offers another account of a connected kind, unless the account is Rome's own", async () => {
@@ -517,34 +511,28 @@ describe("GET /connections", () => {
 
   it("lists no kind for an unlisted kind, connected or not, and keeps its connection", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const telegram = makePasteTalkWithProfile();
-    registry.register({ ...telegram.descriptor, unlisted: true });
-    registry.register({ ...makeBotAll().descriptor, unlisted: true });
-    const tg = await registry.connect("fake-telegram", "Telegram");
+    const agents = makePasteTalkWithProfile();
+    registry.register({ ...agents.descriptor, connectionKind: "agents" });
+    const list = async () => (await makeApp(registry).request("/connections")).json();
+    expect(await list()).toMatchObject({ connections: [{ id: null }], kinds: [] });
 
-    const { kinds, connections } = await (await makeApp(registry).request("/connections")).json();
+    const { id } = await registry.giveGrant("agents", undefined, "bot", agents.validCredential());
 
-    expect(kinds.map((k: { kind: string }) => k.kind)).toEqual([]);
-    expect(
-      connections.map((c: { connectionKind: string; id: string | null }) => [
-        c.connectionKind,
-        c.id,
-      ]),
-    ).toEqual([
-      ["fake-discord", null],
-      ["fake-telegram", tg.id],
-    ]);
+    expect(await list()).toMatchObject({ connections: [{ id }], kinds: [] });
   });
 
   it("says a kind Rome Cloud connects cannot be connected on a Rome not linked to it", async () => {
     const prev = process.env.PANTHEON_BASE_ORIGIN;
     const prevDomain = process.env.PANTHEON_DOMAIN;
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register({ ...makeBotAll().descriptor, needsRomeCloud: true });
+    registry.register(
+      { ...makeBotAll().descriptor, connectionKind: "email" },
+      { listing: { needsRomeCloud: true } },
+    );
     const app = makeApp(registry);
     const kindOf = async () => {
       const { kinds } = await (await app.request("/connections")).json();
-      return kinds.find((k: { kind: string }) => k.kind === "fake-discord");
+      return kinds.find((k: { kind: string }) => k.kind === "email");
     };
     try {
       delete process.env.PANTHEON_BASE_ORIGIN;
@@ -554,7 +542,7 @@ describe("GET /connections", () => {
       });
       process.env.PANTHEON_BASE_ORIGIN = "https://rome-cloud.example";
       expect((await kindOf()).connect).toEqual({
-        start: "/api/connections/fake-discord/start",
+        start: "/api/connections/email/start",
       });
     } finally {
       if (prev === undefined) delete process.env.PANTHEON_BASE_ORIGIN;

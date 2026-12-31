@@ -17,6 +17,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Effect } from "effect";
+import type { Listing } from "../../listing.js";
 import {
   type ChatsRequest,
   type MessagingFeatures,
@@ -109,6 +110,9 @@ export function isDiscordAuthError(err: unknown): boolean {
  *  index.ts where the services exist. */
 export interface DiscordDeps {
   chatSettings: ChatSettingsPort;
+  /** The bots Rome has at the moment it is asked, by connection. A connection
+   *  whose stored profile names no bot has no `botId`. */
+  connectedBots: () => readonly { connectionId: string; botId?: string }[];
   /** The commands a Connection's bot offers as slash commands. Absent, it
    *  offers none. */
   commandsOf?: (connectionId: string) => Commands;
@@ -140,13 +144,22 @@ async function pingDiscordIdentity(
   return { botId: data.id, botUsername: data.username };
 }
 
+const LABEL = "Discord (legacy)";
+
+/** Rome's Discord app took the place of the guardian's own bot, so the setup
+ *  only signs in again to a bot Rome has. */
+const noNewBot = () =>
+  Effect.fail(new Error(`${LABEL} is deprecated, so Rome connects no new one.`));
+
 export function makeDiscordSetup(deps: {
+  connectedBots: DiscordDeps["connectedBots"];
   probeBotIdentity: (
     token: string,
     signal?: AbortSignal,
   ) => Promise<{ botId: string; botUsername: string }>;
 }): SetupFn {
-  return Effect.fnUntraced(function* (interact) {
+  return Effect.fnUntraced(function* (interact, ctx) {
+    if (!ctx.connectionId) return yield* noNewBot();
     const { token, identity } = yield* askUntil(
       interact,
       {
@@ -182,6 +195,12 @@ export function makeDiscordSetup(deps: {
           Effect.map((identity) => ({ token, identity })),
         ),
     );
+    const known = deps
+      .connectedBots()
+      .some(({ connectionId, botId }) =>
+        botId ? botId === identity.botId : connectionId === ctx.connectionId,
+      );
+    if (!known) return yield* noNewBot();
 
     const profile =
       discordProfileFromSettings({ botId: identity.botId, botUsername: identity.botUsername }) ??
@@ -210,6 +229,11 @@ function snapshotCursor(cursor: string | undefined): { token: string; offset: st
   return { token: cursor.slice(0, dot), offset: cursor.slice(dot + 1) };
 }
 
+export const DISCORD_LISTING: Listing = {
+  // The setup asks for the bot's token in a form.
+  finishesOn: "web",
+};
+
 /**
  * Build the Discord descriptor. `deps` carries the adapter's runtime
  * dependencies (settings repo, agent lister) so the wire stage can thread them
@@ -218,15 +242,13 @@ function snapshotCursor(cursor: string | undefined): { token: string; offset: st
 export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
   const probeBotIdentity = deps.probeBotIdentity ?? pingDiscordIdentity;
 
-  const botScheme = pasted(makeDiscordSetup({ probeBotIdentity }));
+  const botScheme = pasted(
+    makeDiscordSetup({ probeBotIdentity, connectedBots: deps.connectedBots }),
+  );
 
   return {
     connectionKind: "discord",
-    label: "Discord (legacy)",
-    // Finished on the dashboard: its setup asks for the bot's token in a form.
-    finishesOn: "web",
-    // Rome's Discord app took its place.
-    deprecated: true,
+    label: LABEL,
     reviveProfile: (record) => reviveDiscordProfile(record),
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
     link: "own_account",

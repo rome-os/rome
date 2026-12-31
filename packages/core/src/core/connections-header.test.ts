@@ -48,10 +48,9 @@ describe("the connections header", () => {
           { id: "c1", connectionKind: "google", state: () => "working" as const },
           { id: "c2", connectionKind: "telegram", state: () => "working" as const },
         ],
-        getDescriptor: (kind) =>
-          kind === "google"
-            ? { label: "Gmail", agentSummary: "Reads mail. It cannot delete mail." }
-            : { label: "Telegram" },
+        getDescriptor: (kind) => ({ label: kind === "google" ? "Gmail" : "Telegram" }),
+        listingOf: (kind) =>
+          kind === "google" ? { agentSummary: "Reads mail. It cannot delete mail." } : {},
         grantOf: async () => null,
       },
       (id) => (id === "c1" ? { service: "gmail", account: "ann@example.com" } : undefined),
@@ -64,18 +63,19 @@ describe("the connections header", () => {
 
   it("lists last what Rome could connect, once for a service it reaches in two ways", async () => {
     const kinds: Record<string, object> = {
-      whatsapp: { label: "WhatsApp", agentSummary: "Reads chats." },
+      whatsapp: { label: "WhatsApp" },
       github: { label: "GitHub", serviceId: "github" },
       github_app: { label: "GitHub (by repository)", serviceId: "github" },
       google: { label: "Gmail", serviceId: "gmail" },
       notion: { label: "Notion", serviceId: "notion" },
-      agents: { label: "Agents", unlisted: true },
+      agents: { label: "Agents" },
       discord: { label: "Discord (legacy)" },
       discord_app: { label: "Discord", serviceId: "discord" },
     };
     const registry = (connected: string[], left: string[] = []) => ({
       registeredKinds: () => Object.keys(kinds),
       getDescriptor: (kind: string) => kinds[kind] ?? null,
+      listingOf: (kind: string) => (kind === "whatsapp" ? { agentSummary: "Reads chats." } : {}),
       all: () => [
         ...connected.map((kind) => ({
           id: kind,
@@ -163,14 +163,13 @@ describe("the connections header", () => {
         { id: "c4", connectionKind: "microsoft", state: () => "broken" as const },
       ],
       getDescriptor: (kind: string) =>
-        kind === "agents"
-          ? { unlisted: true }
-          : kind === "microsoft"
-            ? {
-                label: "Outlook",
-                reviveProfile: () => ({ email: "ann@example.com", displayName: "Ann" }),
-              }
-            : { label: kind === "github_app" ? "GitHub" : kind },
+        kind === "microsoft"
+          ? {
+              label: "Outlook",
+              reviveProfile: () => ({ email: "ann@example.com", displayName: "Ann" }),
+            }
+          : { label: kind === "github_app" ? "GitHub" : kind },
+      listingOf: () => ({}),
       grantOf: async () => ({ profile: {} }),
     };
     expect(await registryServices(registry)).toEqual([
@@ -197,6 +196,7 @@ describe("the connections header", () => {
           getDescriptor: () => ({
             reviveProfile: ({ name }: { name: string }) => ({ handle: name }),
           }),
+          listingOf: () => ({}),
           grantOf: async (id) => ({ profile: { name: id } }),
         },
         undefined,
@@ -230,6 +230,7 @@ describe("the connections header", () => {
             state: () => "working" as const,
           })),
         getDescriptor: () => ({ label: "GitHub", custody }),
+        listingOf: () => ({}),
         grantOf: async () => null,
       },
       (account) => ({ service: "github", account }),
@@ -255,6 +256,7 @@ describe("the connections header", () => {
           return { handle: "ann" };
         },
       }),
+      listingOf: () => ({}),
       grantOf: async () => ({ profile: {} }),
     };
     expect(await registryServices(registry)).toEqual([

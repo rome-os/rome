@@ -203,10 +203,8 @@ export function makeOAuthProviderDescriptor(
     // What the provider's own definition declares for once it is connected.
     ...(definition.autoFollow ? { autoFollow: definition.autoFollow } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),
-    ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     ...(oldCalls ? { oldCalls } : {}),
     serviceId: kind.serviceId,
-    agentSummary: kind.agentSummary,
     adapter: kind.adapter(
       { requestAccess: setup, renewAccess: (_address, credential) => renew(credential) },
       posted,

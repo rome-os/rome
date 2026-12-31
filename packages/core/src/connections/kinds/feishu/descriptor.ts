@@ -35,6 +35,7 @@ import {
 import { z } from "zod";
 import { feishuServiceAdapter } from "./service-adapter.js";
 import { addressOf, type createFeishuRequest } from "./transport.js";
+import type { Listing } from "../../listing.js";
 import { CredentialRejected } from "../../errors.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
@@ -504,6 +505,13 @@ export const registerFeishuAgentApp: FeishuSetupDeps["registerAgentApp"] = Effec
   },
 );
 
+export const FEISHU_LISTING: Listing = {
+  agentSummary:
+    "Answers messages as a bot in Feishu or Lark. Reads the documents, sheets, wikis and calendars its app can open, and writes documents and events.",
+  // The setup asks how to connect, then shows a QR code or asks for the app's id and secret.
+  finishesOn: "web",
+};
+
 /**
  * Build the Feishu descriptor. Repos + the agent lister are threaded in at
  * registration time; `deps.createChannel` is injectable so the fault-mapping
@@ -522,10 +530,6 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
   return {
     connectionKind: "feishu",
     label: "Feishu",
-    agentSummary:
-      "Answers messages as a bot in Feishu or Lark. Reads the documents, sheets, wikis and calendars its app can open, and writes documents and events.",
-    // Finished on the dashboard: its setup asks how to connect, then shows a QR code or asks for the app's id and secret.
-    finishesOn: "web",
     reviveProfile: (record) => reviveFeishuProfile(record),
     // A mention shows the bot's name; the handle is the application id.
     mentionedBy: "displayName",

@@ -53,7 +53,7 @@ const CASES: ChannelCase[] = [
   },
   {
     connectionKind: "discord",
-    descriptor: makeDiscordDescriptor({ chatSettings: stub }),
+    descriptor: makeDiscordDescriptor({ chatSettings: stub, connectedBots: () => [] }),
     grant: "bot",
     full: { botId: "999", botUsername: "rome" },
     expectedDisplay: {

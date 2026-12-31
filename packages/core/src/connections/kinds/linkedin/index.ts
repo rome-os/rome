@@ -3,7 +3,11 @@
 // leaves every other kind working. Vocabulary: docs/design/connections.md.
 
 import type { KindMount } from "../../kind-mount.js";
-import { createLinkedInDescriptor, type LinkedInDescriptorDeps } from "./descriptor.js";
+import {
+  createLinkedInDescriptor,
+  LINKEDIN_LISTING,
+  type LinkedInDescriptorDeps,
+} from "./descriptor.js";
 
 export type { LinkedInDescriptorDeps } from "./descriptor.js";
 export {
@@ -21,5 +25,5 @@ export {
 } from "./linkedin-sync.js";
 
 export function linkedin(deps: LinkedInDescriptorDeps): KindMount {
-  return { descriptor: createLinkedInDescriptor(deps) };
+  return { descriptor: createLinkedInDescriptor(deps), listing: LINKEDIN_LISTING };
 }

@@ -33,6 +33,7 @@ import {
   renewedGrant,
   sameAccount,
 } from "./connection.js";
+import type { Listing } from "./listing.js";
 import type { ConnectionEventHandler } from "./events.js";
 import type { ConnectionRecord, ConnectionsRepository } from "./repository.js";
 import type { Message } from "./messaging/message.js";
@@ -197,6 +198,7 @@ interface CapabilitySlot {
 /** A registered descriptor plus its precomputed capability metadata. */
 interface RegisteredDescriptor {
   readonly descriptor: ConnectionDescriptor;
+  readonly listing: Listing;
 }
 
 /** How long a disconnect's operation waits for the transports' drain. It runs
@@ -276,14 +278,15 @@ export class ConnectionRegistry {
 
   /** Declare a connection kind, before {@link load}. Only the kind of a service
    *  the person added may come later, as it has no connection to load. Validates
-   *  that the connection kind is unique. */
-  register(desc: ConnectionDescriptor): void {
+   *  that the connection kind is unique. `listing` is kept for the lists of
+   *  services, and the registry does not read it. */
+  register(desc: ConnectionDescriptor, { listing = {} }: { listing?: Listing } = {}): void {
     if (this.descriptors.has(desc.connectionKind)) {
       throw new Error(
         `duplicate connection descriptor for connection kind "${desc.connectionKind}"`,
       );
     }
-    this.descriptors.set(desc.connectionKind, { descriptor: desc });
+    this.descriptors.set(desc.connectionKind, { descriptor: desc, listing });
   }
 
   /** Forget a connection kind that has no connection. Its caller makes sure that
@@ -307,6 +310,11 @@ export class ConnectionRegistry {
    *  its reviveProfile hook instead of inspecting integration-owned profile keys. */
   getDescriptor(connectionKind: string): ConnectionDescriptor | null {
     return this.descriptors.get(connectionKind)?.descriptor ?? null;
+  }
+
+  /** What a kind was registered with for the lists of services. */
+  listingOf(connectionKind: string): Listing {
+    return this.descriptors.get(connectionKind)?.listing ?? {};
   }
 
   /** Every registered connection kind — the offerable catalog. Lets the connections
@@ -727,11 +735,6 @@ export class ConnectionRegistry {
     const minting = !conn;
     if (minting && !registered) {
       throw new Error(`no registered descriptor for connection kind "${connectionKind}"`);
-    }
-    if (minting && registered?.descriptor.deprecated) {
-      throw new Error(
-        `${registered.descriptor.label ?? connectionKind} is deprecated, so Rome connects no new one.`,
-      );
     }
 
     const id = conn?.id ?? crypto.randomUUID();
