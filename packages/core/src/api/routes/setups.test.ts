@@ -15,6 +15,7 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 
+import { domainOfGrant } from "../../connections/platform.js";
 import { SetupManager } from "../../connections/setup/manager.js";
 import type { SetupFn, SetupState } from "../../connections/setup/types.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
@@ -27,7 +28,7 @@ import {
 } from "../../connections/kinds/feishu/descriptor.js";
 import { makeOAuthProviderDescriptor } from "../../connections/oauth/descriptor.js";
 import { SHOPIFY_INSTALL_URL } from "../../connections/oauth/oauth-providers.js";
-import type { Credential, ProfileRecord } from "../../connections/types.js";
+import type { Credential, Account } from "../../connections/types.js";
 import { createTestDb } from "../../test/db.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount, setupsRoutes } from "./setups.js";
@@ -60,7 +61,7 @@ const setupFn: SetupFn = (interact) =>
     interact.show({ title: "Almost there", body: ["Verifying…"], progress: true });
     return {
       credential: { material: { token }, expiresAt: "never" },
-      profile: { botId: token, botUsername: "rome" },
+      account: { id: token, name: "rome", handle: "rome" },
       summary: { title: "Connected", body: ["Your bot is live."] },
     };
   });
@@ -324,7 +325,7 @@ async function submitInput(app: Hono, cid: string, token: string): Promise<Respo
 // Cutover (#1607): the REAL Feishu descriptor's setup, end-to-end
 // through the generic routes — mode/domain prompt, manual credential probe or
 // the agent-ready registerApp dance (QR presented mid-step), the in-setup
-// guardian link, and the terminal grant (credential + profile + guardian
+// guardian link, and the terminal grant (credential + account + guardian
 // mapping in one write; nothing durable before it).
 describe("Feishu setup through the generic routes (#1607)", () => {
   function feishuHarness(overrides: Parameters<typeof feishuDeps>[0] = {}) {
@@ -399,7 +400,8 @@ describe("Feishu setup through the generic routes (#1607)", () => {
     expect(conn).toBeDefined();
     const grant = await registry.grantOf(conn.id);
     expect(grant?.state).toBe("authorized");
-    expect(grant?.profile).toEqual({ appId: "cli_abc", domain: "lark", appType: "manual" });
+    expect(grant?.account).toMatchObject({ id: "cli_abc" });
+    expect(domainOfGrant(grant)).toBe("lark");
     expect(joined).not.toHaveBeenCalled();
   });
 
@@ -448,7 +450,8 @@ describe("Feishu setup through the generic routes (#1607)", () => {
     const conn = registry.find("feishu")[0];
     const grant = await registry.grantOf(conn.id);
     expect(grant?.state).toBe("authorized");
-    expect(grant?.profile).toEqual({ appId: "cli_minted", domain: "lark", appType: "agent_ready" });
+    expect(grant?.account).toMatchObject({ id: "cli_minted" });
+    expect(domainOfGrant(grant)).toBe("lark");
   });
 
   it("cancel mid-agent-ready interrupts the wait and leaves zero durable state", async () => {
@@ -686,7 +689,7 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
     redeem?: (
       handoff: string,
       state: string,
-    ) => Promise<{ credential: Credential; profile?: ProfileRecord }>;
+    ) => Promise<{ credential: Credential; account: Account }>;
   }
 
   function oauthHarness(fakes: OAuthFakes = {}) {
@@ -702,7 +705,7 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
             fakes.redeem ??
             (async (handoff) => ({
               credential: { material: { accessToken: `tok-${handoff}` }, expiresAt: "never" },
-              profile: { login: "octocat" },
+              account: { id: "octocat", name: "octocat", handle: "octocat" },
             })),
         },
         NO_POSTED_EVENTS,
@@ -771,7 +774,7 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
     expect(
       (grant?.credential as { material?: { record?: Record<string, string> } })?.material?.record,
     ).toMatchObject({ accessToken: "tok-h1" });
-    expect(grant?.profile).toEqual({ login: "octocat" });
+    expect(grant?.account).toMatchObject({ handle: "octocat" });
   });
 
   it("returns the leg to the dashboard origin the start was made on, and only that one", async () => {
@@ -830,7 +833,7 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
         redeemCount++;
         return {
           credential: { material: { accessToken: `tok-${handoff}` }, expiresAt: "never" },
-          profile: { login: "octocat" },
+          account: { id: "octocat", name: "octocat", handle: "octocat" },
         };
       },
     });
@@ -855,7 +858,7 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
   });
 
   it("keeps ownership mid-redeem so a reload cannot race the redemption (AC2)", async () => {
-    let resolveRedeem!: (v: { credential: Credential; profile?: ProfileRecord }) => void;
+    let resolveRedeem!: (v: { credential: Credential; account: Account }) => void;
     let redeemCount = 0;
     const { app, registry } = oauthHarness({
       redeem: () => {
@@ -890,7 +893,7 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
 
     resolveRedeem({
       credential: { material: { accessToken: "tok-h1" }, expiresAt: "never" },
-      profile: { login: "octocat" },
+      account: { id: "octocat", name: "octocat", handle: "octocat" },
     });
     await pollDone(app, json.cid);
     expect(registry.find("github")).toHaveLength(1);
@@ -899,7 +902,7 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
   it("keeps a cancelled redirect state owned and leaves zero durable state", async () => {
     const redeem = rs.fn(async (handoff: string) => ({
       credential: { material: { accessToken: `tok-${handoff}` }, expiresAt: "never" as const },
-      profile: { login: "octocat" },
+      account: { id: "octocat", name: "octocat", handle: "octocat" },
     }));
     const { app, registry } = oauthHarness({ redeem });
     const { json } = await startOAuth(app);
@@ -998,7 +1001,7 @@ describe("return leg of Rome's GitHub App", () => {
           beginRedirect: async () => `https://broker.example/authorize?state=${STATE}`,
           redeem: async () => ({
             credential: { material: { accessToken: "tok" }, expiresAt: "never" },
-            profile: { subject: "1", login: "octocat" },
+            account: { id: "1", name: "octocat", handle: "octocat" },
           }),
         },
         NO_POSTED_EVENTS,

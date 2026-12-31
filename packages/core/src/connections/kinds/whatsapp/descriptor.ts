@@ -30,9 +30,8 @@
 // → CredentialRejected; any other → Disconnected.
 
 import { Deferred, Effect, FiberHandle } from "effect";
-import { z } from "zod";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
-import type { ChatId } from "../../types.js";
+import type { Account, ChatId } from "../../types.js";
 import { createLogger } from "../../../logger.js";
 import {
   describeCause,
@@ -44,7 +43,7 @@ import {
 import type { OpenWhatsAppSocket } from "./socket.js";
 import { WhatsAppAdapter } from "./whatsapp.js";
 import type { WhatsAppSyncSink } from "./whatsapp-sync.js";
-import { CredentialRejected, Disconnected } from "../../errors.js";
+import { accountNotNamed, CredentialRejected, Disconnected } from "../../errors.js";
 import { guardianOnly } from "../../schemes.js";
 import type { SetupFn, SetupView } from "../../setup/types.js";
 import type {
@@ -60,6 +59,8 @@ import { createWhatsAppAuthState, type WhatsAppAuthMaterial } from "./auth-state
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 const log = createLogger("whatsapp");
+
+const LABEL = "WhatsApp";
 
 /** Runtime deps the WhatsApp adapter needs that `kit` cannot supply: the
  *  address-book store mirror. Threaded in at
@@ -89,38 +90,12 @@ export function whatsappSessionScheme(): AuthScheme {
   };
 }
 
-// ── Grant profile ─────────────────────────────────────────────────────────
-// The non-secret grant outcome recorded beside the session credential: the
-// linked account's phone number + canonical self JID.
-
-const whatsappGrantProfileSchema = z
-  .object({
-    phoneNumber: z.string().min(1),
-    jid: z.string().min(1),
-  })
-  .strict();
-
-export type WhatsAppGrantProfile = z.infer<typeof whatsappGrantProfileSchema>;
-
-/** Build the grant profile from the canonical self JID
- *  (`<pn>@s.whatsapp.net`), or null when the JID carries no phone number. */
-export function whatsappProfileFromJid(selfJid: string): WhatsAppGrantProfile | null {
+/** The account of a self JID (`<pn>@s.whatsapp.net`), or null when it carries no
+ *  phone number. */
+function accountOf(selfJid: string): Account | null {
   const phoneNumber = selfJid.split("@")[0]?.split(":")[0] ?? "";
   if (!/^\d+$/.test(phoneNumber)) return null;
-  return { phoneNumber, jid: selfJid };
-}
-
-function toWhatsAppDisplay(profile: WhatsAppGrantProfile): ProfileDisplay {
-  return {
-    displayName: undefined,
-    handle: `+${profile.phoneNumber}`,
-    email: undefined,
-    avatarUrl: undefined,
-  };
-}
-
-export function reviveWhatsAppProfile(record: ProfileRecord): ProfileDisplay {
-  return toWhatsAppDisplay(whatsappGrantProfileSchema.parse(record));
+  return { id: selfJid, name: `+${phoneNumber}`, handle: `+${phoneNumber}` };
 }
 
 // ── setup ───────────────────────────────────────────────
@@ -200,8 +175,8 @@ const pairDevice = Effect.fn("WhatsApp.pair")(function* (
 
 /**
  * Build the WhatsApp setup: show the linking QR until a phone scans it, then
- * return the terminal grant: the in-memory session material + whatsapp
- * profile, naming the paired account. The runtime performs the single durable
+ * return the terminal grant: the in-memory session material + the paired
+ * account. The runtime performs the single durable
  * write from the returned grant; cancel/abandon ends the socket and writes
  * nothing.
  */
@@ -222,13 +197,14 @@ export function makeWhatsAppSetup(deps: WhatsAppDescriptorDeps): SetupFn {
         ),
       ),
     );
-    const profile = whatsappProfileFromJid(selfJid) ?? undefined;
+    const account = accountOf(selfJid);
+    if (!account) return yield* Effect.fail(accountNotNamed(LABEL));
     return {
       credential: { material, expiresAt: "never" },
-      profile,
+      account,
       summary: {
         title: "WhatsApp connected",
-        body: [`${profile ? `+${profile.phoneNumber}` : "Your WhatsApp"} is linked.`],
+        body: [`${account.name} is linked.`],
       },
     };
   });
@@ -261,14 +237,12 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
 
   return {
     connectionKind: "whatsapp",
-    label: "WhatsApp",
+    label: LABEL,
     needsRomeCloud: false,
     agentSummary: "Reads the guardian's own WhatsApp chats, and sends messages as them.",
     // Finished on a computer: its setup shows a QR code that WhatsApp on the
     // guardian's phone scans, which that phone cannot do from its own screen.
     finishesOn: "computer",
-    reviveProfile: (record) => reviveWhatsAppProfile(record),
-    accountIdOf: (record) => (typeof record.jid === "string" && record.jid) || null,
     auth: sessionScheme,
   };
 }

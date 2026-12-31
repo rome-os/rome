@@ -3138,10 +3138,11 @@ async function main() {
       cloud: slackAppCloud,
       requester: requestRomeCloudAccount,
       connected: async () =>
-        new Set(
-          (await connectionRegistry.grantsOf(SLACK_APP_KIND)).map(({ account }) =>
+        new Map(
+          (await connectionRegistry.grantsOf(SLACK_APP_KIND)).map(({ account }) => [
             slackAppTeamOf(account),
-          ),
+            account?.id,
+          ]),
         ),
       isTrusted: (installationId) => createAccess(db).isTrusted(installationId),
       person: async () => ownBrowserPerson(db, await currentSessionActor()),
@@ -3162,7 +3163,6 @@ async function main() {
       apiUrl: config.lineApiUrl,
     }),
     linkedin({
-      grants: () => connectionRegistry.grantsOf("linkedin"),
       syncSinkOf: (accountId) =>
         refreshingAfter(
           linkedInStoreRepo.mirrorOf(accountId),

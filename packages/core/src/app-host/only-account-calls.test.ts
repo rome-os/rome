@@ -28,8 +28,6 @@ const forge: ConnectionDescriptor = {
   agentSummary: "A service for tests.",
   needsRomeCloud: false,
   label: "Forge",
-  accountIdOf: ({ login }) => String(login),
-  accountText: ({ login }) => String(login),
   address: "https://forge.example",
   serviceId: "forge",
   adapter: {
@@ -141,7 +139,7 @@ const connect = (login: string) =>
     "forge",
     undefined,
     { material: { token: login }, expiresAt: "never" },
-    { login },
+    { id: login, name: login, handle: login },
     { newConnection: true },
   );
 
@@ -224,7 +222,7 @@ it("adds no second account when they cannot be saved", async () => {
     throw new Error("the disk is full");
   };
   await expect(connect("li")).rejects.toThrow("the disk is full");
-  expect(registry.all().map(({ profile }) => profile.login)).toEqual(["yu"]);
+  expect(registry.all().map(({ account }) => account?.id)).toEqual(["yu"]);
   expect((await saved()).tool).toEqual([undefined, undefined]);
 });
 
@@ -293,8 +291,8 @@ it("counts an account that comes back as the one being added", async () => {
   expect(await args()).toEqual([saved.args]);
 
   await connect("li");
-  const li = registry.all().find(({ profile }) => profile.login === "li");
-  const yu = registry.all().find(({ profile }) => profile.login === "yu");
+  const li = registry.all().find(({ account }) => account?.id === "li");
+  const yu = registry.all().find(({ account }) => account?.id === "yu");
   if (!li || !yu) throw new Error("expected both accounts");
   await registry.remove(yu.id);
   await save("without yu", saved);

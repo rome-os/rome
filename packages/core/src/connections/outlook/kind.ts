@@ -1,28 +1,14 @@
 import { Effect } from "effect";
-import { z } from "zod";
-import { accountProfile, identityField, type OAuthKind, scopesField } from "../oauth/oauth-kind.js";
-import type { ProfileRecord } from "../types.js";
+import { accountOf, type OAuthKind, type SignedIn } from "../oauth/oauth-kind.js";
 import { Mailbox, OUTLOOK_ADDRESS, outlookSenderAddress } from "./api.js";
 import { outlook, outlookReader } from "./adapter.js";
-
-/** Microsoft's grant profile: OIDC identity from the ID token. Like Google,
- *  no handle; Microsoft serves no avatar URL. */
-const schema = z
-  .object({
-    /** OIDC `sub`, pairwise to Rome's Microsoft app. */
-    subject: identityField,
-    displayName: identityField,
-    email: identityField,
-    scopes: scopesField,
-  })
-  .strict();
 
 /** Microsoft's sign-in gives some work accounts no email, and two of them could
  *  then show the same name. A call names its account by what it shows, so the
  *  mailbox's own address is asked for. */
-const withAddress = Effect.fnUntraced(function* (record: ProfileRecord, accessToken: string) {
-  if (record.email) return record;
-  const me = yield* new Mailbox(OUTLOOK_ADDRESS, accessToken)
+const withAddress = Effect.fnUntraced(function* ({ credential, person }: SignedIn) {
+  if (person.email) return { credential, account: accountOf(person, "Outlook") };
+  const me = yield* new Mailbox(OUTLOOK_ADDRESS, credential.material.accessToken ?? "")
     .read("/v1.0/me")
     .pipe(Effect.orElseSucceed(() => null));
   const email = me?.status === 200 ? outlookSenderAddress(me.data) : null;
@@ -30,17 +16,11 @@ const withAddress = Effect.fnUntraced(function* (record: ProfileRecord, accessTo
     return yield* Effect.fail(
       new Error("Microsoft did not say which address this mailbox has. Connect Outlook again."),
     );
-  return { ...record, email };
+  return { credential, account: accountOf({ ...person, email }, "Outlook") };
 });
 
 export const outlookKind: OAuthKind = {
-  profile: accountProfile(schema, (profile) => ({
-    displayName: profile.displayName,
-    handle: undefined,
-    email: profile.email,
-    avatarUrl: undefined,
-  })),
-  complete: withAddress,
+  accessOf: withAddress,
   serviceId: "outlook",
   agentSummary:
     "Reads mail. Sends new mail, each message approved by the guardian. It cannot change, move or delete mail, and has no attachments, drafts, calendar or contacts.",

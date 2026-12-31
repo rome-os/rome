@@ -3,7 +3,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { SetupSession } from "../../setup/session.js";
 import type { SetupForm, SetupGrant, SetupView } from "../../setup/types.js";
-import { FeishuSetupFailed, makeFeishuSetup, reviveFeishuProfile } from "./descriptor.js";
+import { FeishuSetupFailed, makeFeishuSetup } from "./descriptor.js";
 
 describe("Feishu credential setup", () => {
   it("validates manual credentials and grants without granting guardian authority", async () => {
@@ -46,7 +46,7 @@ describe("Feishu credential setup", () => {
     await session.provideInput({ domain: "lark" });
     await session.provideInput({ appId: "app", appSecret: "secret" });
     await rs.waitFor(() => expect(session.state.status).toBe("done"));
-    expect(commit.mock.calls[0][0].profile).toMatchObject({ appId: "app" });
+    expect(commit.mock.calls[0][0].account).toMatchObject({ id: "app" });
   });
 
   it("records the bot's name, which the account then shows", async () => {
@@ -63,9 +63,9 @@ describe("Feishu credential setup", () => {
     await session.provideInput({ mode: "manual", domain: "feishu" });
     await session.provideInput({ appId: "app", appSecret: "secret" });
     await rs.waitFor(() => expect(session.state.status).toBe("done"));
-    const profile = commit.mock.calls[0][0].profile!;
-    expect(profile).toMatchObject({ appId: "app", botName: "Rome Helper" });
-    expect(reviveFeishuProfile(profile)).toMatchObject({
+    expect(commit.mock.calls[0][0].account).toEqual({
+      id: "app",
+      name: "Rome Helper (app)",
       displayName: "Rome Helper",
       handle: "app",
     });
@@ -85,9 +85,7 @@ describe("Feishu credential setup", () => {
     await session.provideInput({ mode: "manual", domain: "feishu" });
     await session.provideInput({ appId: "app", appSecret: "secret" });
     await rs.waitFor(() => expect(session.state.status).toBe("done"));
-    const profile = commit.mock.calls[0][0].profile!;
-    expect(profile).not.toHaveProperty("botName");
-    expect(reviveFeishuProfile(profile).handle).toBe("app");
+    expect(commit.mock.calls[0][0].account).toMatchObject({ id: "app", name: "app" });
   });
 
   it("commits nothing when cancelled while the bot's name is read", async () => {

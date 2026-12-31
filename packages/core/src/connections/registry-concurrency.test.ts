@@ -47,7 +47,7 @@ function makeLedger(): ConnectionsRepository {
 
 describe("one connection: grants land in the order asked", () => {
   // Acceptance: concurrent grant + grant on the same grant — exactly one
-  // final authorized grant whose credential, profile, and grantedAt are ONE
+  // final authorized grant whose credential, account, and grantedAt are ONE
   // grant's complete outcome (the later-issued one), with no field mixing
   // and no split between the ledger row and the live in-memory credential.
   it("two grants: the later-issued one's complete outcome wins, no field mixing", async () => {
@@ -70,13 +70,13 @@ describe("one connection: grants land in the order asked", () => {
       conn.connectionKind,
       conn.id,
       { material: { token: "tok1" }, expiresAt: "never" },
-      { login: "one" },
+      { id: "1", name: "one", handle: "one" },
     );
     const second = registry.giveGrant(
       conn.connectionKind,
       conn.id,
       { material: { token: "tok2" }, expiresAt: "never" },
-      { login: "two" },
+      { id: "1", name: "two", handle: "two" },
     );
 
     await flush(); // the first grant's caller parks on its copies
@@ -87,7 +87,7 @@ describe("one connection: grants land in the order asked", () => {
     const rec = await ledger.grantOf(conn.id);
     expect(rec?.state).toBe("authorized");
     expect(rec?.credential?.material).toEqual({ kind: "inline", record: { token: "tok2" } });
-    expect(rec?.profile).toEqual({ login: "two" });
+    expect(rec?.account).toEqual({ id: "1", name: "two", handle: "two" });
     // grantedAt is the later grant's stamp (tick 5), never mixed with #1's.
     expect((rec?.grantedAt as Date).getTime()).toBe(5000);
 

@@ -1,35 +1,9 @@
+import { Effect } from "effect";
 import { z } from "zod";
-import { accountProfile, identityField, type OAuthKind, scopesField } from "../oauth/oauth-kind.js";
-import type { ProfileRecord } from "../types.js";
+import { accountOf, type OAuthKind, type SignedIn } from "../oauth/oauth-kind.js";
+import { promised } from "../promised.js";
+import type { HeldGrant } from "../registry.js";
 import { notion } from "./adapter.js";
-
-/** Notion's grant profile: one person's access to one workspace. The person is the
- *  display identity, the workspace its handle. */
-const schema = z
-  .object({
-    /** The integration's `bot_id`. Notion does not say that it stays the same when
-     *  the workspace is connected again. */
-    subject: identityField,
-    /** Absent on an account connected before Rome kept them. */
-    workspaceId: identityField,
-    userId: identityField,
-    /** The workspace name, the connection's label in Settings. */
-    login: identityField,
-    /** The authorizing person's name. */
-    displayName: identityField,
-    email: identityField,
-    avatarUrl: identityField,
-    scopes: scopesField,
-  })
-  .strict();
-
-const profile = accountProfile(schema, (profile) => ({
-  displayName: profile.displayName,
-  /** The workspace name reads as Notion's handle. */
-  handle: profile.login,
-  email: profile.email,
-  avatarUrl: profile.avatarUrl,
-}));
 
 /** The part of Notion's answer to a sign-in that says whose access to what it is. */
 const answerSchema = z.object({
@@ -37,38 +11,38 @@ const answerSchema = z.object({
   owner: z.object({ user: z.object({ id: z.string() }).nullish() }).nullish(),
 });
 
-/** The person and the workspace, which stay the same at every sign-in. */
-function lastingId({ workspaceId, userId }: ProfileRecord): string | null {
-  return workspaceId && userId ? `${workspaceId}:${userId}` : null;
-}
-
-/** The account as a call names it: "Acme (yu@acme.com)". The name alone would not
- *  do, as two workspaces can share one. */
-function accountText(record: ProfileRecord): string | undefined {
-  const { login, email, displayName } = schema.parse(record);
-  const person = email ?? displayName;
-  return login && person ? `${login} (${person})` : login;
-}
+/** One person's access to one workspace. The workspace name reads as Notion's handle. */
+const accessOf = Effect.fnUntraced(function* ({ credential, person, answer, held }: SignedIn) {
+  const { subject: botId, login, email, displayName } = person;
+  const { data } = answerSchema.safeParse(answer);
+  const [workspace, user] = [data?.workspace_id, data?.owner?.user?.id];
+  // The person and the workspace stay the same at every sign-in. Notion does not say
+  // that of the bot.
+  const lasting = workspace && user ? `${workspace}:${user}` : undefined;
+  const who = email ?? displayName;
+  // "Acme (yu@acme.com)". The workspace alone would not do, as two can share one name.
+  const name = login && who ? `${login} (${who})` : (login ?? who ?? "Notion");
+  // An account connected before Rome kept the lasting id is known by what it has.
+  const isIt = ({ material, account }: HeldGrant) =>
+    lasting && material.lasting
+      ? material.lasting === lasting
+      : !!account &&
+        (account.id === (lasting ?? botId) || account.id === botId || account.name === name);
+  const known = (yield* promised(held)).find(isIt);
+  return {
+    credential: lasting
+      ? { ...credential, material: { ...credential.material, lasting } }
+      : credential,
+    account: {
+      ...accountOf(person, "Notion"),
+      id: known?.account?.id ?? lasting ?? botId ?? null,
+      name,
+    },
+  };
+});
 
 export const notionKind: OAuthKind = {
-  profile: {
-    ...profile,
-    read(raw, answer) {
-      const { data } = answerSchema.safeParse(answer);
-      const ids = { workspaceId: data?.workspace_id, userId: data?.owner?.user?.id };
-      return profile.read({ ...(raw as object), ...ids });
-    },
-  },
-  accountText,
-  accountIdOf: (record) =>
-    lastingId(record) ?? ((typeof record.subject === "string" && record.subject) || null),
-  // An account connected before Rome kept the lasting id is known by what it has.
-  knowsAgain(recorded, signedIn) {
-    if (lastingId(recorded) && lastingId(signedIn)) return false;
-    if (recorded.subject && recorded.subject === signedIn.subject) return true;
-    const name = accountText(recorded);
-    return name !== undefined && name === accountText(signedIn);
-  },
+  accessOf,
   serviceId: "notion",
   agentSummary:
     "Reads and edits the pages and databases shared with it. Deleting, commenting and changes that can lose data need the guardian's approval.",

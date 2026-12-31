@@ -71,8 +71,8 @@ describe.each(
     };
     const { registry, connections } = start();
     const connect = async (which: "first" | "second") => {
-      const { credential, profile } = service.account(which);
-      const connection = await registry.giveGrant(kind, undefined, credential, profile, {
+      const { credential, account } = service.account(which);
+      const connection = await registry.giveGrant(kind, undefined, credential, account, {
         newConnection: true,
       });
       return connection.id;
@@ -306,14 +306,4 @@ describe.each(
       expect(asked).toHaveLength(sent);
     },
   );
-
-  it("an account whose record no longer reads costs no other its tools", async () => {
-    const { connect, descriptor, connections } = rome();
-    await connect("first");
-    await connect("second");
-    descriptor.reviveProfile = () => {
-      throw new Error("does not read");
-    };
-    expect(connections.list()).toHaveLength(2);
-  });
 });

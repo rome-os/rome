@@ -79,7 +79,7 @@ afterEach(() => {
 });
 
 describe("makeEmailSetup (coroutine)", () => {
-  it("shows provisioning progress, then grants the provisioned coordinates + email profile", async () => {
+  it("shows provisioning progress, then grants the provisioned coordinates + email account", async () => {
     const provision = deferred<{ address: string; inboundSecret: string }>();
     const { values, repo } = makeSettingsStore();
     const fn = makeEmailSetup({ provision: () => provision.promise, settings: repo });
@@ -104,7 +104,7 @@ describe("makeEmailSetup (coroutine)", () => {
         material: { address: EMAIL_ADDRESS, inboundSecret: EMAIL_SECRET },
         expiresAt: "never",
       },
-      profile: { address: EMAIL_ADDRESS },
+      account: expect.objectContaining({ id: EMAIL_ADDRESS, email: EMAIL_ADDRESS }),
       noSignIn: true,
       summary: {
         title: "Your Rome Email is connected",
@@ -330,7 +330,7 @@ describe("Email cutover — generic setup routes + registry-native teardown", ()
     expect(conn.grantState()).toBe("authorized");
     expect(conn.isUnlocked("chat")).toBe(true);
 
-    // The provisioned address renders from the grant profile.
+    // The provisioned address renders from the account.
     const list = await app.request("/connections");
     const { connections } = (await list.json()) as {
       connections: Array<{

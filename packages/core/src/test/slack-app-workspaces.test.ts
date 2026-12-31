@@ -229,8 +229,12 @@ describe("two Slack workspaces on one Rome", () => {
         }: { reconnecting?: ConnectionId; botUserId?: string } = {},
       ) => {
         approveNext(teamId, botUserId);
-        const { credential, profile } = await runSetup(makeSlackAppSetup(deps), { show() {} });
-        const conn = await registry.giveGrant(SLACK_APP_KIND, reconnecting, credential, profile, {
+        const { credential, account } = await runSetup(
+          makeSlackAppSetup(deps),
+          { show() {} },
+          { held: () => registry.grantsOf(SLACK_APP_KIND) },
+        );
+        const conn = await registry.giveGrant(SLACK_APP_KIND, reconnecting, credential, account, {
           newConnection: !reconnecting,
         });
         const channel = channels.find(({ name }) => name === records.idOf(conn.id));

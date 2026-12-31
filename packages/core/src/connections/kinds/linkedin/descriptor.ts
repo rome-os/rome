@@ -25,7 +25,6 @@
 
 import { randomUUID } from "node:crypto";
 import { Clock, Effect, Schedule } from "effect";
-import { z } from "zod";
 import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import {
@@ -39,25 +38,18 @@ import { type LinkedInBrowser, type LinkedInBrowsers } from "./linkedin-browsers
 import { LinkedInInboxPoller } from "./linkedin.js";
 import { linkedInMemberIdFromProfileUrl } from "./linkedin-sync.js";
 import type { LinkedInSyncSink } from "./linkedin-sync.js";
-import { CredentialRejected, NotTakenBack } from "../../errors.js";
+import { accountNotNamed, CredentialRejected, NotTakenBack } from "../../errors.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
-import type { HeldGrant } from "../../registry.js";
 import type { SetupFn } from "../../setup/types.js";
-import type {
-  AuthScheme,
-  CapabilityDegradation,
-  ConnectionDescriptor,
-  Credential,
-  ProfileDisplay,
-  ProfileRecord,
-  SecretRecord,
-} from "../../types.js";
+import type { AuthScheme, ConnectionDescriptor, Credential, SecretRecord } from "../../types.js";
 import { createLogger } from "../../../logger.js";
 import { refuseAttachments, refuseReplies, textToSend } from "../../outbound/send-refusals.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 const log = createLogger("linkedin-reply");
+
+const LABEL = "LinkedIn";
 
 const LINKEDIN_LOGIN_URL = "https://www.linkedin.com/login";
 /** How long the setup waits for the guardian to finish signing in. */
@@ -74,57 +66,6 @@ function refusing<A, E>(effect: Effect.Effect<A, E>) {
   return Effect.mapError(effect, (error) =>
     error instanceof OpencliAuthError ? new CredentialRejected({ cause: error }) : error,
   );
-}
-
-// ── Grant profile ─────────────────────────────────────────────────────────
-// The non-secret grant outcome recorded beside the custody marker: who the
-// signed-in LinkedIn account is, per `whoami`.
-
-const linkedinGrantProfileSchema = z
-  .object({
-    /** LinkedIn public id (the `/in/<publicId>` handle). */
-    publicId: z.string().min(1).optional(),
-    /** LinkedIn numeric member id (owner-side identity). */
-    plainId: z.string().min(1).optional(),
-    displayName: z.string().min(1).optional(),
-    /** ISO timestamp the login was observed (owner-side). */
-    connectedAt: z.string().min(1).optional(),
-  })
-  .strict();
-
-export type LinkedInGrantProfile = z.infer<typeof linkedinGrantProfileSchema>;
-
-export function linkedinProfileFromIdentity(
-  identity: LinkedInWhoami,
-  connectedAt: Date,
-): LinkedInGrantProfile | null {
-  const raw: LinkedInGrantProfile = {
-    ...(identity.publicId ? { publicId: identity.publicId } : {}),
-    ...(identity.plainId ? { plainId: identity.plainId } : {}),
-    ...(identity.name ? { displayName: identity.name } : {}),
-    connectedAt: connectedAt.toISOString(),
-  };
-  return linkedinGrantProfileSchema.parse(raw);
-}
-
-/** The account a LinkedIn grant is signed in as: the member id. A grant
- *  whose `whoami` names no member id reaches no account. Both the
- *  connection's account and the account that connected it read this value. */
-function linkedinAccountIdOf(profile: ProfileRecord): string | null {
-  return (typeof profile.plainId === "string" && profile.plainId) || null;
-}
-
-function toLinkedInDisplay(profile: LinkedInGrantProfile): ProfileDisplay {
-  return Object.freeze({
-    displayName: profile.displayName,
-    handle: profile.publicId,
-    email: undefined,
-    avatarUrl: undefined,
-  });
-}
-
-export function reviveLinkedInProfile(record: ProfileRecord): ProfileDisplay {
-  return toLinkedInDisplay(linkedinGrantProfileSchema.parse(record));
 }
 
 // ── auth scheme ───────────────────────────────────────────────────────────
@@ -180,16 +121,10 @@ export function linkedinSessionScheme(browsers: LinkedInBrowsers): AuthScheme {
  */
 export function makeLinkedInSetup(deps: {
   browsers: LinkedInBrowsers;
-  grants: () => Promise<readonly HeldGrant[]>;
   clock?: Clock.Clock;
 }): SetupFn {
   const { browsers } = deps;
   const call = <A, E>(effect: Effect.Effect<A, E>) => refusing(onClock(effect, deps.clock));
-  const grants = promised(() => deps.grants());
-  const browsersInUse = Effect.map(
-    grants,
-    (held) => new Set(held.flatMap(({ material }) => browserOf(material) ?? [])),
-  );
   // Who is signed in, or null. A probe that fails is not a verdict: Chrome may
   // still be booting, or hiccup while the guardian signs in.
   const probe = (browser: LinkedInBrowser): Effect.Effect<LinkedInWhoami | null> =>
@@ -211,6 +146,11 @@ export function makeLinkedInSetup(deps: {
   });
 
   return Effect.fnUntraced(function* (interact, ctx) {
+    const accounts = promised(() => ctx.held());
+    const browsersInUse = Effect.map(
+      accounts,
+      (held) => new Set(held.flatMap(({ material }) => browserOf(material) ?? [])),
+    );
     const signIn = Effect.fnUntraced(function* (browser: LinkedInBrowser) {
       const found = yield* ctx.step("probe-session", call(probe(browser)));
       if (found) return found;
@@ -235,7 +175,7 @@ export function makeLinkedInSetup(deps: {
     });
 
     let browserId: string | null = null;
-    const held = yield* grants;
+    const held = yield* accounts;
     const fixed = held.find(({ connectionId }) => connectionId === ctx.connectionId);
     if (fixed) browserId = browserOf(fixed.material);
     else if (held.length > 0) browserId = randomUUID();
@@ -263,7 +203,6 @@ export function makeLinkedInSetup(deps: {
     const browser = yield* browsers.inFront(browserId);
     let identity = yield* signInNamed(browser);
     const expected = fixed?.account?.id;
-    // One that LinkedIn does not name goes on, for the grant to refuse.
     const isAnother =
       identity.plainId !== undefined &&
       (expected
@@ -278,10 +217,11 @@ export function makeLinkedInSetup(deps: {
       identity = yield* signInNamed(own);
     }
 
-    const profile = linkedinProfileFromIdentity(identity, new Date()) ?? undefined;
+    const { plainId, publicId: handle, name: displayName } = identity;
+    if (!plainId) return yield* Effect.fail(accountNotNamed(LABEL));
     return {
       credential: browserSessionCredential(browserId),
-      profile,
+      account: { id: plainId, name: (handle ?? displayName) || LABEL, handle, displayName },
       summary: {
         title: "LinkedIn connected",
         body: [
@@ -302,8 +242,6 @@ export interface LinkedInDescriptorDeps {
   /** Jitter bounds for the poll cadence (config `linkedinPoll*Minutes`). */
   minIntervalMs: number;
   maxIntervalMs: number;
-  /** What each LinkedIn connection holds now. */
-  grants: () => Promise<readonly HeldGrant[]>;
   browsers: LinkedInBrowsers;
   /** The clock its waits go by. Defaults to the system's. */
   clock?: Clock.Clock;
@@ -314,20 +252,17 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
   const sessionScheme = linkedinSessionScheme(browsers);
   sessionScheme.setup = makeLinkedInSetup({
     browsers,
-    grants: deps.grants,
     clock: deps.clock,
   });
 
   return {
     connectionKind: "linkedin",
-    label: "LinkedIn",
+    label: LABEL,
     needsRomeCloud: false,
     agentSummary:
       "Reads the guardian's LinkedIn inbox and replies there. It cannot publish posts, which the connector's linkedin toolkit can.",
     // Finished on the dashboard: its setup signs in to LinkedIn in Rome's browser.
     finishesOn: "web",
-    reviveProfile: (record) => reviveLinkedInProfile(record),
-    accountIdOf: linkedinAccountIdOf,
     auth: sessionScheme,
     // Rome's own browser stays as it is, and so does the sign-in in it.
     onDisconnect: ({ material }) => {

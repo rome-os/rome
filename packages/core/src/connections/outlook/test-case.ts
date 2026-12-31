@@ -11,7 +11,7 @@ export const outlookCase: ServiceCase = {
       expiresAt: "never",
       scopes: ["User.Read", "Mail.Read", "Mail.Send"],
     },
-    profile: { subject: `microsoft-${which}`, email: address(which) },
+    account: { id: `microsoft-${which}`, name: address(which), email: address(which) },
     name: address(which),
   }),
   id: "outlook",

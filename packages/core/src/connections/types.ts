@@ -85,15 +85,7 @@ export interface Credential {
   scopes?: readonly string[];
 }
 
-/**
- * The framework's only universal identity surface. The ledger stores the opaque
- * `ProfileRecord`; the descriptor's `reviveProfile` re-parses a stored record
- * with the connection kind's own schema and maps the parsed plain data through the
- * connection kind's pure display function — the returned display object is what
- * satisfies this readonly interface. Kind-specific values that generic
- * readers can't render (workspace ids) stay on the parsed profile for
- * owner-side readers; they never widen this surface.
- */
+/** What people see of an account. A value the service does not give is undefined. */
 export interface ProfileDisplay {
   readonly displayName: string | undefined;
   readonly handle: string | undefined;
@@ -117,7 +109,7 @@ export interface AuthScheme {
    * the generic setup surface (`POST
    * /api/connections/:id/grants/:name/setup`) drives it: a server-owned
    * coroutine that prompts/shows/redirects and returns a terminal grant
-   * (credential + profile + an optional joined write). Absent for grants with
+   * (credential + account + an optional joined write). Absent for grants with
    * no dashboard setup (headless imports, OAuth redirect routes). Kept
    * `unknown`-free by importing the setup type lazily to avoid a cycle: see
    * `./setup/types.ts`.
@@ -158,8 +150,6 @@ export interface Connection {
   readonly id: ConnectionId;
   readonly connectionKind: string;
   readonly label: string;
-  /** What its grant says of the account it reaches. Kept while broken. */
-  readonly profile: ProfileRecord;
   /** The account it reaches, once a sign-in said it. Kept while broken. */
   readonly account?: Account;
   /** Nobody signs in to the account, so the service has no second one. */
@@ -337,12 +327,6 @@ interface KindDeclaration {
    *  `<connections>` header, connected or not: what Rome can do with it and what
    *  it cannot. The words people read are its `about`. */
   agentSummary: string;
-  /** Revive a grant's stored opaque profile record: re-parse it with this
-   *  connection kind's own schema, then map it through the connection kind's pure display
-   *  function. Fail-closed — a record that no longer matches the schema throws
-   *  rather than displaying sparsely. Generic readers consume only the returned
-   *  display object; raw records never cross to generic surfaces. */
-  reviveProfile?(record: ProfileRecord): ProfileDisplay;
   /**
    * Take back at the platform what the grant gave, when the guardian
    * disconnects: revoke a token, release a binding. It runs before the
@@ -379,22 +363,4 @@ interface KindDeclaration {
   /** True when Rome Cloud connects this kind, so a Rome not linked to Rome Cloud
    *  cannot connect it and the list says why. */
   needsRomeCloud: boolean;
-  /** The platform's own id for the account a grant's profile names (a bot id,
-   *  an app id, an inbox address), or null when the profile names none. It reads
-   *  the one field rather than parsing the strict profile schema, so a stored
-   *  profile with an extra key still names its account.
-   *  The ledger stores it on the grant with the account's platform. Grant
-   *  refuses an account another live grant reaches on that platform, whatever
-   *  its connection kind, and a fix that reaches another account
-   *  (docs/design/connections.md). A connection kind that leaves it
-   *  unset, or a profile it answers null for, is never refused. */
-  accountIdOf?(profile: ProfileRecord): string | null;
-  /** Whether `recorded`, a connected account's profile whose id is not that of
-   *  `signedIn`, is the same account all the same. For a kind that came to read
-   *  the id from something else, so an account connected before is known again. */
-  knowsAgain?(recorded: ProfileRecord, signedIn: ProfileRecord): boolean;
-  /** The account as a call names it, for a service whose shown names can repeat,
-   *  such as two bots of one name. Unique within the service. Absent, it is the
-   *  name the profile shows. */
-  accountText?(record: ProfileRecord): string | undefined;
 }

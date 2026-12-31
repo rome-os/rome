@@ -15,7 +15,6 @@
 
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import { Context, Deferred, Effect, Exit, Schedule, Scope } from "effect";
-import { z } from "zod";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected, Disconnected, NotTakenBack } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
@@ -44,32 +43,11 @@ import { callerOf } from "../../built-in-tool.js";
 import { followNothing, type ServiceAdapter } from "../../service-adapter.js";
 import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
-import type {
-  Account,
-  ConnectionDescriptor,
-  Credential,
-  ProfileDisplay,
-  ProfileRecord,
-  SecretRecord,
-} from "../../types.js";
+import type { Account, ConnectionDescriptor, SecretRecord } from "../../types.js";
 
 const log = createLogger("slack-app");
 
 export const SLACK_APP_KIND = "slack_app";
-
-/** The grant's profile: the bot in one workspace, and who added it. */
-export const slackAppGrantProfileSchema = z
-  .object({
-    teamId: z.string().min(1),
-    workspaceName: z.string().min(1).optional(),
-    botUserId: z.string().min(1),
-    /** Kept by a grant made before the Slack gateway Worker. */
-    appId: z.string().min(1).optional(),
-    /** The workspace member who approved the app. */
-    installerUserId: z.string().min(1).optional(),
-  })
-  .strict();
-export type SlackAppGrantProfile = z.infer<typeof slackAppGrantProfileSchema>;
 
 /** The grant's material: the workspace and bot it answers as, and the key the
  *  Worker signs this instance's deposits with. No Slack token. */
@@ -83,31 +61,6 @@ export interface SlackAppMaterial extends SecretRecord {
  *  token on the instance, which Rome no longer keeps. */
 export const REAPPROVE_FOR_GATEWAY =
   "Rome's Slack app now keeps its Slack token in Rome Cloud. Approve the app again from Slack in Settings › Connections.";
-
-export function toSlackAppDisplay(profile: SlackAppGrantProfile): ProfileDisplay {
-  return Object.freeze({
-    displayName: profile.workspaceName ? `Rome (${profile.workspaceName})` : "Rome",
-    handle: undefined,
-    email: undefined,
-    avatarUrl: undefined,
-  });
-}
-
-/** The workspace as a call names it. Slack lets two workspaces have one name, so
- *  the id is always there. */
-function slackAppAccountText(record: ProfileRecord): string {
-  const { teamId, workspaceName } = slackAppGrantProfileSchema.parse(record);
-  return workspaceName ? `${workspaceName} (${teamId})` : teamId;
-}
-
-/** The bot is named by its workspace and its bot user, since Slack issues
- *  user ids per workspace. */
-export function slackAppAccountId(record: ProfileRecord): string | null {
-  const { teamId, botUserId } = record;
-  return typeof teamId === "string" && teamId && typeof botUserId === "string" && botUserId
-    ? `${teamId}/${botUserId}`
-    : null;
-}
 
 /** The workspace of `account`, a grant from before the Worker's included. */
 export const slackAppTeamOf = (account: Account | undefined): string | undefined =>
@@ -218,21 +171,27 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
       ),
     );
 
-    const profile = slackAppGrantProfileSchema.parse({
-      teamId: workspace.teamId,
-      botUserId: workspace.botUserId,
-      ...(workspace.teamName ? { workspaceName: workspace.teamName } : {}),
-      ...(workspace.installerUserId ? { installerUserId: workspace.installerUserId } : {}),
-    });
+    const { teamId, botUserId, teamName } = workspace;
+    // Rome's app has one bot in a workspace, and the Worker holds one
+    // installation of it, whichever bot user a reinstall gives.
+    const known = (yield* promised(() => ctx.held())).find(
+      ({ account }) => slackAppTeamOf(account) === teamId,
+    );
     const material: SlackAppMaterial = {
-      teamId: workspace.teamId,
-      botUserId: workspace.botUserId,
+      teamId,
+      botUserId,
       depositKey,
     };
-    const name = workspace.teamName || "your workspace";
+    const name = teamName || "your workspace";
     return {
       credential: { material, expiresAt: "never" },
-      profile,
+      account: {
+        // Slack issues user ids per workspace.
+        id: known?.account?.id ?? `${teamId}/${botUserId}`,
+        // Slack lets two workspaces have one name, so the id is always there.
+        name: teamName ? `${teamName} (${teamId})` : teamId,
+        displayName: teamName ? `Rome (${teamName})` : "Rome",
+      },
       summary: {
         title: "Slack connected",
         body: [`Rome is in ${name}. Send it a direct message in Slack.`],
@@ -349,12 +308,6 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     connectionKind: SLACK_APP_KIND,
     needsRomeCloud: true,
     label: "Slack",
-    reviveProfile: (record) => toSlackAppDisplay(slackAppGrantProfileSchema.parse(record)),
-    accountIdOf: (record) => slackAppAccountId(record),
-    // Rome's app has one bot in a workspace, and the Worker holds one
-    // installation of it, whichever bot user a reinstall gives.
-    knowsAgain: (recorded, signedIn) => !!recorded.teamId && recorded.teamId === signedIn.teamId,
-    accountText: slackAppAccountText,
     serviceId: "slack",
     agentSummary:
       "Reads channels and threads and sends messages as Rome's own Slack app, only in the channels it was added to and its direct messages.",

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { makePasteTalk } from "../../connections/test-fixtures.js";
-import type { ConnectionDescriptor, Credential, ProfileRecord } from "../../connections/types.js";
+import type { Credential } from "../../connections/types.js";
 import { AccountProfilesRepository } from "../../db/repositories/account-profiles.js";
 import { ConnectedAccountsRepository } from "../../db/repositories/connected-accounts.js";
 import { createTestDb, type TestDb } from "../../test/db.js";
@@ -16,23 +16,6 @@ import { backfillOwnAccountProfiles, rememberOwnAccountProfile } from "./own-acc
 const SERVICE = "fake-telegram";
 
 const credential: Credential = { material: { token: "t" }, expiresAt: "never" };
-
-/** The paste-talk descriptor, displaying a bot by the profile's `username`. */
-function namedBotDescriptor(): ConnectionDescriptor {
-  const { descriptor } = makePasteTalk();
-  return {
-    ...descriptor,
-    reviveProfile: (record: ProfileRecord) => {
-      if (typeof record.username !== "string") throw new Error("no username");
-      return {
-        displayName: undefined,
-        handle: record.username,
-        email: undefined,
-        avatarUrl: undefined,
-      };
-    },
-  };
-}
 
 describe("own account profiles", () => {
   let testDb: TestDb | undefined;
@@ -49,7 +32,7 @@ describe("own account profiles", () => {
     const ledger = new DrizzleConnectionsRepository(db);
     const accounts = new ConnectedAccountsRepository(db);
     const profiles = new AccountProfilesRepository(db);
-    const descriptor = namedBotDescriptor();
+    const descriptor = makePasteTalk().descriptor;
     const registry: ConnectionRegistry = new ConnectionRegistry({
       repository: ledger,
       onEvent: (tx, event) => {
@@ -66,8 +49,9 @@ describe("own account profiles", () => {
     const { accounts, registry } = setup();
     const conn = await registry.connect(SERVICE);
     await registry.giveGrant(SERVICE, conn.id, credential, {
-      botId: "100",
-      username: "sales_bot",
+      id: "100",
+      name: "sales_bot",
+      handle: "sales_bot",
     });
 
     await registry.disconnect(conn.id);
@@ -81,23 +65,25 @@ describe("own account profiles", () => {
     const { accounts, registry } = setup();
     const conn = await registry.connect(SERVICE);
     await registry.giveGrant(SERVICE, conn.id, credential, {
-      botId: "100",
-      username: "sales_bot",
+      id: "100",
+      name: "sales_bot",
+      handle: "sales_bot",
     });
 
     await registry.giveGrant(SERVICE, conn.id, credential, {
-      botId: "100",
-      username: "sales_desk_bot",
+      id: "100",
+      name: "sales_desk_bot",
+      handle: "sales_desk_bot",
     });
 
     expect(accounts.all()).toMatchObject([{ accountId: "100", name: "sales_desk_bot" }]);
   });
 
-  it("connects a bot whose profile fails its schema, naming it by its id", async () => {
+  it("connects a bot that has only an id, with no name of its own", async () => {
     const { accounts, registry } = setup();
     const conn = await registry.connect(SERVICE);
 
-    await registry.giveGrant(SERVICE, conn.id, credential, { botId: "100" });
+    await registry.giveGrant(SERVICE, conn.id, credential, { id: "100", name: "100" });
 
     expect(accounts.all()).toMatchObject([{ accountId: "100", connectionId: conn.id, name: null }]);
   });
@@ -108,7 +94,7 @@ describe("own account profiles", () => {
     const ledger = new DrizzleConnectionsRepository(db);
     const accounts = new ConnectedAccountsRepository(db);
     const profiles = new AccountProfilesRepository(db);
-    const descriptor = namedBotDescriptor();
+    const descriptor = makePasteTalk().descriptor;
     // A registry that predates the cache's grant writer.
     const registry = new ConnectionRegistry({
       repository: ledger,
@@ -121,8 +107,9 @@ describe("own account profiles", () => {
     registry.register(descriptor);
     const conn = await registry.connect(SERVICE);
     await registry.giveGrant(SERVICE, conn.id, credential, {
-      botId: "100",
-      username: "sales_bot",
+      id: "100",
+      name: "sales_bot",
+      handle: "sales_bot",
     });
     expect(accounts.all()).toMatchObject([{ name: null }]);
 
@@ -138,8 +125,9 @@ describe("own account profiles", () => {
     const { db, ledger, profiles, registry } = setup();
     const conn = await registry.connect(SERVICE);
     await registry.giveGrant(SERVICE, conn.id, credential, {
-      botId: "100",
-      username: "sales_bot",
+      id: "100",
+      name: "sales_bot",
+      handle: "sales_bot",
     });
     await profiles.fromMessage(
       { platform: SERVICE, id: "100" },

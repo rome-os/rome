@@ -9,7 +9,7 @@ import { slackCase } from "../connections/kinds/slack-app/test-case.js";
 import { notionCase } from "../connections/notion/test-case.js";
 import { outlookCase } from "../connections/outlook/test-case.js";
 import { shopifyCase } from "../connections/shopify/test-case.js";
-import type { Credential, ConnectionDescriptor, ProfileRecord } from "../connections/types.js";
+import type { Account, Credential, ConnectionDescriptor } from "../connections/types.js";
 
 interface SampleCall {
   tool: string;
@@ -21,7 +21,7 @@ export interface ServiceCase {
   /** One of two accounts of the service. */
   account(which: "first" | "second"): {
     credential: Credential;
-    profile: ProfileRecord;
+    account: Account;
     /** As a person reads it. A call names it so. */
     name: string;
   };

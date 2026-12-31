@@ -153,7 +153,10 @@ async function connectedRome() {
       "notion",
       {
         beginRedirect: async () => "https://cloud.test/authorize",
-        redeem: async () => ({ credential: credential("unused", "unused") }),
+        redeem: async () => ({
+          credential: credential("unused", "unused"),
+          account: { id: "w:u", name: "Acme" },
+        }),
         refresh: refreshThroughCloud,
       },
       NO_POSTED_EVENTS,

@@ -175,7 +175,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
             expiresAt: "never",
             scopes: over.scopes ?? scopes,
           },
-          { subject: email === ME ? "me" : email, email },
+          { id: email === ME ? "me" : email, name: email, email },
         );
         await settle();
         return id;

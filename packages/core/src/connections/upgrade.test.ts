@@ -102,7 +102,10 @@ it("holds the access it held before", async () => {
       JSON.parse(credential).material,
     ],
   );
-  expect(now).toEqual(Object.fromEntries(before));
+  const held = Object.fromEntries(before);
+  // Where the record alone said it, an older version still reads it there.
+  held["notion-second"].record.lasting = "workspace-second:user-second";
+  expect(now).toEqual(held);
 });
 
 it("asks an added service at each account's address with its key", async () => {

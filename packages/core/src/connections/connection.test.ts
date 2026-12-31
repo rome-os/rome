@@ -9,7 +9,7 @@ const grantEpoch = "grant-1";
 
 describe("connection rules", () => {
   it("breaks a grant in place, keeping its credential and account", () => {
-    const held = givenGrant(now, credential, grantEpoch, { id: 100 }, account, reaches);
+    const held = givenGrant(now, credential, grantEpoch, account, reaches);
     const broken = brokenGrant(held, "rejected", now);
 
     expect(broken).toMatchObject({

@@ -442,7 +442,9 @@ describe("copies of a credential follow grant state", () => {
       expect(copies.syncs).toHaveLength(0);
 
       await registry.giveGrant(conn.connectionKind, conn.id, userCredential(), {
-        login: "octocat",
+        id: "octocat",
+        name: "octocat",
+        handle: "octocat",
       });
 
       expect(copies.syncs).toEqual([
@@ -469,7 +471,9 @@ describe("copies of a credential follow grant state", () => {
       copying(registry, copies);
       const conn = await registry.connect("fake-oauth-provider");
       await registry.giveGrant(conn.connectionKind, conn.id, userCredential(), {
-        login: "octocat",
+        id: "octocat",
+        name: "octocat",
+        handle: "octocat",
       });
 
       await registry.disconnect(conn.id);
@@ -530,7 +534,9 @@ describe("copies of a credential follow grant state", () => {
       registryA.register(descriptor);
       const conn = await registryA.connect("fake-oauth-provider");
       await registryA.giveGrant(conn.connectionKind, conn.id, userCredential(), {
-        login: "octocat",
+        id: "octocat",
+        name: "octocat",
+        handle: "octocat",
       });
 
       // Boot: a fresh registry over the same ledger writes the copies again in
@@ -547,7 +553,7 @@ describe("copies of a credential follow grant state", () => {
       expect(copies2.syncs).toEqual([
         {
           material: { accessToken: "initial-user-token" },
-          account: { id: null, name: "octocat", handle: "octocat" },
+          account: { id: "octocat", name: "octocat", handle: "octocat" },
         },
       ]);
     } finally {
@@ -602,7 +608,9 @@ describe("disconnect takes back access at the platform", () => {
     });
     const conn = await registry.connect("fake-oauth-provider");
     await registry.giveGrant(conn.connectionKind, conn.id, userCredential(), {
-      login: "octocat",
+      id: "octocat",
+      name: "octocat",
+      handle: "octocat",
     });
     return { registry, conn, taken, close };
   }

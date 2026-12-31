@@ -82,7 +82,7 @@ describe("makeWhatsAppSetup", () => {
         material: { creds: expect.stringContaining("registrationId"), keys: "{}" },
         expiresAt: "never",
       },
-      profile: { phoneNumber: "14155550134", jid: "14155550134@s.whatsapp.net" },
+      account: { id: "14155550134@s.whatsapp.net", name: "+14155550134", handle: "+14155550134" },
       summary: {
         title: "WhatsApp connected",
         body: ["+14155550134 is linked."],
@@ -159,6 +159,7 @@ describe("WhatsApp setup discovery", () => {
       // Never reached: no phone scans the QR in the discovery test,
       // so the setup never grants. Present only to satisfy SetupRegistry.
       giveGrant: async () => ({ id: "conn-wa" }) as unknown as Connection,
+      grantsOf: async () => [],
       inGroup: (_kind, work) => work(),
       admitSetup: async () => ({ admitted: true }),
     };

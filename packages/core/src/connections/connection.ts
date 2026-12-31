@@ -2,42 +2,14 @@
 // touches the store or a live capability. Vocabulary:
 // docs/design/connections.md.
 
-import { createLogger } from "../logger.js";
 import { domainOfGrant, platformOf } from "./platform.js";
 import type { GrantAccount, GrantValue, PersistedCredential } from "./grant.js";
-import type {
-  Account,
-  ConnectionDescriptor,
-  ConnectionId,
-  Credential,
-  ProfileDisplay,
-  ProfileRecord,
-} from "./types.js";
-
-const log = createLogger("connections");
+import type { Account, ConnectionId, Credential } from "./types.js";
 
 /** Persist a live Credential's envelope. */
 export function toPersisted(cred: Credential): PersistedCredential {
   const { material, expiresAt, scopes } = cred;
   return { material: { kind: "inline", record: material }, expiresAt, ...(scopes && { scopes }) };
-}
-
-/** The account `profile` names. A profile its kind no longer reads still gives
- *  the id, and shows as the kind. */
-export function accountIn(descriptor: ConnectionDescriptor, profile: ProfileRecord): Account {
-  const id = descriptor.accountIdOf?.(profile) ?? null;
-  const label = descriptor.label ?? descriptor.connectionKind;
-  let shown: ProfileDisplay | undefined;
-  let text: string | undefined;
-  try {
-    text = descriptor.accountText?.(profile);
-    shown = descriptor.reviveProfile?.(profile);
-  } catch (error) {
-    // Shown as far as it read.
-    log.warn("an account's profile does not read", { kind: descriptor.connectionKind, error });
-  }
-  const name = text || (shown?.handle ?? shown?.email ?? shown?.displayName) || label;
-  return { id, name, ...shown };
 }
 
 /** The account `record` reaches: the one it holds, or the one its account names
@@ -52,20 +24,18 @@ export function reachedAccount(
   return { platform: platformOf(connectionKind, domainOfGrant(record)), accountId };
 }
 
-/** The grant a grant leaves: a fresh credential and the profile and
- *  account it names, replacing whatever the connection held. */
+/** The grant a grant leaves: a fresh credential and the account it
+ *  reaches, replacing whatever the connection held. */
 export function givenGrant(
   now: Date,
   cred: Credential,
   grantEpoch: string,
-  profile?: ProfileRecord,
   account?: Account,
   reaches?: GrantAccount,
 ): GrantValue {
   return {
     state: "authorized",
     credential: toPersisted(cred),
-    profile,
     account,
     reaches,
     grantedAt: now,

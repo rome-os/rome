@@ -77,7 +77,7 @@ async function makeAuthorizedRegistry(provider: "github" | "google"): Promise<Co
   for (const p of ["github", "google"] as const) {
     registry.register(oauthDescriptor(p));
   }
-  await importProviderBundle(registry, provider, { accessToken: "tok_live" });
+  await importProviderBundle(registry, provider, { accessToken: "tok_live" }, { subject: "1" });
   return registry;
 }
 

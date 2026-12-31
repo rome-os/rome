@@ -134,16 +134,18 @@ it.each(
     ([descriptor, stored, account]) =>
       [descriptor.connectionKind, { descriptor, stored, account }] as const,
   ),
-)("a %s account keeps its id and its name, also where its record has a field unknown now", async (_kind, {
+)("a %s account is the same one after the upgrade, also where its record has a field unknown now", async (_kind, {
   descriptor,
   stored,
   account,
 }) => {
-  const { saved } = await boot({ profile: stored }, "authorized", descriptor);
+  const { store, registry, saved } = await boot({ profile: stored }, "authorized", descriptor);
   expect(saved.account).toEqual(account);
+  await convertOlderGrants(store, registry);
+  expect(await store.grantOf("mail")).toEqual(saved);
   close();
   const odd = await boot({ profile: { ...stored, unknown: 1 } }, "authorized", descriptor);
-  expect(odd.saved.account?.id).toBe(account.id);
+  expect(odd.saved.account).toEqual(account);
 });
 
 it("takes the account an earlier version signed in to again", async () => {
@@ -154,16 +156,6 @@ it("takes the account an earlier version signed in to again", async () => {
   }));
   await convertOlderGrants(store, registry);
   expect((await store.grantOf("mail"))?.account?.displayName).toBe("Yu");
-});
-
-it("keeps no account once an earlier version signed in without a profile", async () => {
-  const { store, registry } = await boot({ profile });
-  await store.update("mail", (current) => ({
-    ...current,
-    grant: { ...current.grant, profile: undefined, reaches: undefined },
-  }));
-  await convertOlderGrants(store, registry);
-  expect((await store.grantOf("mail"))?.account).toBeUndefined();
 });
 
 /** A Rome that boots on a grant an earlier version saved. */
@@ -242,5 +234,8 @@ it("an account nobody signs in to stays the only one of its service", async () =
   expect(registry.get("mail")?.noSignIn).toBe(true);
   expect(await registry.admitSetup({ connectionKind: "email" })).toMatchObject({ why: "held" });
   close();
-  expect((await boot({ profile })).connection?.noSignIn).toBeUndefined();
+  // An added service that has no sign-in said so in the profile.
+  expect((await boot({ profile: { ...profile, open: true } })).connection.noSignIn).toBe(true);
+  close();
+  expect((await boot({ profile })).connection.noSignIn).toBeUndefined();
 });

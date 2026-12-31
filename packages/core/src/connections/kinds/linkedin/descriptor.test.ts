@@ -48,7 +48,6 @@ describe("connecting LinkedIn", () => {
         syncSinkOf: () => ({}) as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
-        grants: async () => [],
         browsers: sharedBrowser(fakeOpencli(probes), openLoginTab),
         clock: time,
       }),
@@ -63,7 +62,7 @@ describe("connecting LinkedIn", () => {
   it("connects at once when the browser is signed in already", async () => {
     const { outcome, show, openLoginTab } = connect(() => signedIn);
     expect(await outcome).toMatchObject({
-      grant: { profile: { plainId: "12345", displayName: "Ada" } },
+      grant: { account: { id: "12345", displayName: "Ada" } },
     });
     expect(show).not.toHaveBeenCalled();
     expect(openLoginTab).not.toHaveBeenCalled();
@@ -79,7 +78,7 @@ describe("connecting LinkedIn", () => {
     await advance(time, 5_000);
     answer = signedIn;
     await advance(time, 5_000);
-    expect(await outcome).toMatchObject({ grant: { profile: { publicId: "ada" } } });
+    expect(await outcome).toMatchObject({ grant: { account: { handle: "ada" } } });
     expect(probes).toHaveBeenCalledTimes(4);
   });
 
@@ -103,7 +102,6 @@ describe("connecting LinkedIn", () => {
         minIntervalMs: minute,
         maxIntervalMs: minute,
         // The check before the wait answers at once, each later probe in 90 s.
-        grants: async () => [],
         browsers: sharedBrowser(() =>
           Effect.suspend(() =>
             Effect.delay(Effect.succeed(signedOut), probes++ === 0 ? 0 : 90_000),
@@ -142,7 +140,6 @@ describe("renewing the LinkedIn session", () => {
           syncSinkOf: () => ({}) as LinkedInSyncSink,
           minIntervalMs: 60_000,
           maxIntervalMs: 60_000,
-          grants: async () => [],
           browsers: sharedBrowser(fakeOpencli(async () => answer)),
         }),
       ).renewAccess(cred, undefined),
@@ -169,7 +166,6 @@ describe("the LinkedIn talker", () => {
         syncSinkOf: () => sink as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
-        grants: async () => [],
         browsers: sharedBrowser(run),
         clock: time,
       }).createClient(cred, {} as never),
@@ -191,7 +187,6 @@ describe("the LinkedIn talker", () => {
     const syncSinkOf = rs.fn((_accountId: string) => ({}) as LinkedInSyncSink);
     linkedinMessaging({
       syncSinkOf,
-      grants: async () => [],
       minIntervalMs: 60_000,
       maxIntervalMs: 60_000,
       browsers: sharedBrowser(fakeOpencli(async () => ok([]))),
@@ -346,7 +341,6 @@ describeMessagingAdapter("linkedin", () => {
     syncSinkOf: () => syncSink,
     minIntervalMs: 60_000,
     maxIntervalMs: 60_000,
-    grants: async () => [],
     browsers: sharedBrowser(
       fakeOpencli(async (args) => {
         if (args[1] === "inbox") return ok([]);
@@ -368,7 +362,7 @@ describeMessagingAdapter("linkedin", () => {
     descriptor: createLinkedInDescriptor(deps),
     messaging: linkedinMessaging(deps),
     credential: cred,
-    profile: { plainId: "12345", publicId: "ada" },
+    account: { id: "12345", name: "ada", handle: "ada" },
     chatId: "t1" as ChatId,
     sent: () => sent,
   };

@@ -131,3 +131,10 @@ export class AccountNotConnected extends Error {
     this.name = "AccountNotConnected";
   }
 }
+
+/** A sign-in that did not say whose account it is. Rome could not know that account
+ *  again, so it is not connected. */
+export const accountNotNamed = (service: string): Error =>
+  new Error(
+    `Rome could not tell which ${service} account signed in, so nothing changed. Connect it again.`,
+  );

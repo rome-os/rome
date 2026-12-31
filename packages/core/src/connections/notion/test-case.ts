@@ -8,9 +8,10 @@ export const notionCase: ServiceCase = {
   descriptor: () => oauthDescriptor("notion"),
   account: (which) => ({
     credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },
-    profile: {
-      subject: `bot-${which}`,
-      login: "Acme",
+    account: {
+      id: `bot-${which}`,
+      name: `Acme (${person(which)})`,
+      handle: "Acme",
       displayName: "Owner",
       email: person(which),
     },

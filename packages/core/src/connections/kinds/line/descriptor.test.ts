@@ -127,7 +127,12 @@ describe("LINE setup", () => {
       channelSecret: "right",
       botUserId: "Ubot",
     });
-    expect(grant.profile).toEqual({ botUserId: "Ubot", basicId: "@rome", displayName: "Rome" });
+    expect(grant.account).toEqual({
+      id: "Ubot",
+      name: "@rome",
+      handle: "@rome",
+      displayName: "Rome",
+    });
   });
 
   it("says which steps are left once connected", async () => {
@@ -234,7 +239,7 @@ describe("the LINE kind", () => {
         "line",
         undefined,
         { material: { channelId: "1", channelSecret: "right", botUserId }, expiresAt: "never" },
-        { botUserId, basicId: null, displayName: botUserId },
+        { id: botUserId, name: botUserId, displayName: botUserId },
         { newConnection: true },
       );
       nameOf.set(connection.id, botUserId);
@@ -594,7 +599,7 @@ describeMessagingAdapter("line", () => {
       material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
       expiresAt: "never",
     },
-    profile: { botUserId: "Ubot", basicId: "@rome", displayName: "Rome" },
+    account: { id: "Ubot", name: "@rome", handle: "@rome", displayName: "Rome" },
     chatId: "Uaiko" as ChatId,
     heardIn: { chatId: "Uaiko", accountId: "Uaiko" },
     say: (text, { registry, connectionId }) => {

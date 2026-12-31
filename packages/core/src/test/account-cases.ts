@@ -8,7 +8,7 @@ import type { ChatSettingsPort, ConnectionDescriptor } from "../connections/type
 import type { ConnectionRegistry } from "../connections/registry.js";
 import { CredentialRejected } from "../connections/errors.js";
 import type { MessagingAdapter } from "../connections/messaging/adapter.js";
-import { credentialFromBundle, grantProfileFromBundle } from "../connections/providers-import.js";
+import { credentialFromBundle, accessFromBundle } from "../connections/providers-import.js";
 import { makeAgentsDescriptor, agentsMessaging } from "../connections/kinds/agents/descriptor.js";
 import {
   type AgentMessagingClient,
@@ -146,10 +146,8 @@ const oauthCase = (
         kind,
         {
           beginRedirect: async () => "https://cloud.example.com/start?state=state",
-          redeem: async () => ({
-            credential: credential(),
-            profile: grantProfileFromBundle(kind, bundle(), given.account(platform.who)),
-          }),
+          redeem: async (_handoff, _state, held) =>
+            (await accessFromBundle(kind, bundle(), given.account(platform.who), held))!,
           ...(renews
             ? {
                 refresh: async () => {
@@ -350,7 +348,7 @@ const line: AccountCase = {
 const linkedin: AccountCase = {
   kind: "linkedin",
   messaging: linkedinMessaging(UNREACHED),
-  descriptor(platform, registry) {
+  descriptor(platform) {
     const run = fakeOpencli(async () => ({
       code: 0,
       stdout: JSON.stringify(
@@ -366,7 +364,6 @@ const linkedin: AccountCase = {
       stderr: "",
     }));
     return createLinkedInDescriptor({
-      grants: () => registry.grantsOf("linkedin"),
       syncSinkOf: notAsked,
       minIntervalMs: 1,
       maxIntervalMs: 1,
@@ -484,7 +481,7 @@ export const ACCOUNT_CASES: readonly AccountCase[] = [
       (platform, registry) =>
         makeDiscordDescriptor({
           probeBotIdentity: botOn(platform),
-          botOf: (id) => String(registry.get(id).profile.botId),
+          botOf: (id) => registry.get(id).account?.id ?? undefined,
         }),
       discordMessaging({ chatSettings }),
     ),

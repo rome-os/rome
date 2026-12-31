@@ -497,7 +497,7 @@ describeMessagingAdapter("email", () => {
     descriptor: makeEmailDescriptor(makeDeps(provider)),
     messaging: emailMessaging(makeDeps(provider)),
     credential: validCred(),
-    profile: { address: ADDRESS },
+    account: { id: ADDRESS, name: ADDRESS, handle: ADDRESS, email: ADDRESS },
     chatId: GUARDIAN as ChatId,
     // A mail to an address starts a thread of its own.
     opens: "t_out" as ChatId,

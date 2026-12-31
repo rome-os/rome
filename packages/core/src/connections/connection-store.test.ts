@@ -218,7 +218,7 @@ describe("ConnectionStore", () => {
       });
       first.register(makePasteTalk().descriptor);
       copying(first, makeCopiesRecorder());
-      await first.giveGrant("fake-telegram", undefined, credential, { botId: "1" });
+      await first.giveGrant("fake-telegram", undefined, credential, { id: "1", name: "1" });
 
       const copies = makeCopiesRecorder();
       const second = new ConnectionRegistry({
@@ -229,9 +229,7 @@ describe("ConnectionStore", () => {
       await second.load();
       await second.getRepository().settled();
 
-      expect(copies.syncs).toEqual([
-        { material: { token: "t" }, account: { id: "1", name: "fake-telegram" } },
-      ]);
+      expect(copies.syncs).toEqual([{ material: { token: "t" }, account: { id: "1", name: "1" } }]);
     } finally {
       db.close();
     }
@@ -251,8 +249,14 @@ describe("ConnectionStore", () => {
       for (const connectionKind of ["one", "two"])
         registry.register({ ...makePasteTalk().descriptor, connectionKind });
       copying(registry, copies, ["one", "two"]);
-      const first = await registry.giveGrant("one", undefined, credential, { botId: "1" });
-      const second = await registry.giveGrant("two", undefined, credential, { botId: "2" });
+      const first = await registry.giveGrant("one", undefined, credential, {
+        id: "1",
+        name: "one",
+      });
+      const second = await registry.giveGrant("two", undefined, credential, {
+        id: "2",
+        name: "two",
+      });
       const [one, two] = ["1", "2"].map((id) => ({ id, name: id === "1" ? "one" : "two" }));
       const [a, b] = [one, two].map((account) => ({ material: { token: "t" }, account }));
       expect(synced).toEqual([[a], [a, b]]);

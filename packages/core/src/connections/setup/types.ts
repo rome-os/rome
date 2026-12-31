@@ -17,7 +17,8 @@
 import type { Effect, Scope } from "effect";
 import type { DrizzleTx } from "../../db/index.js";
 import type { ServiceTool } from "../service-adapter.js";
-import type { Credential, ProfileRecord } from "../types.js";
+import type { HeldGrant } from "../registry.js";
+import type { Account, Credential } from "../types.js";
 
 /** One selectable option on a `SetupFormField`: a bare value or a `{ value, label }` pair. */
 export type SetupFormFieldOption = string | { value: string; label: string };
@@ -116,16 +117,16 @@ export interface SetupView {
 /**
  * The one durable outcome a setup coroutine returns — the terminal
  * grant. The runtime performs a SINGLE ledger write from it (credential +
- * profile), plus whatever a {@link ConnectParticipant} joins to it, only once
+ * account), plus whatever a {@link ConnectParticipant} joins to it, only once
  * the coroutine returns; nothing half-granted is ever observable. Abandoning or
  * cancelling a setup runs no write at all.
  */
 export interface SetupGrant {
   /** The proven credential for this grant. */
   credential: Credential;
-  /** The non-secret grant outcome written in the same update as the
-   *  credential. Omit when there is no identity to record. */
-  profile?: ProfileRecord;
+  /** The account it reaches. A sign-in fails when its service names accounts and did
+   *  not name this one. */
+  account: Account;
   /** Nobody signs in to the account: it is Rome's own, as its mail address, or the
    *  service has no sign-in. So Rome holds no second one. */
   noSignIn?: true;
@@ -159,7 +160,7 @@ export type SetupState =
   | { status: "cancelled" };
 
 /** The client-visible half of a terminal grant — the summary view only.
- *  The credential and raw profile never cross to the client. */
+ *  The credential never crosses to the client. */
 export interface SetupDoneView {
   summary?: SetupView;
   /** The connection the grant wrote, so a setup for a new account can
@@ -211,6 +212,9 @@ export interface SetupContext {
   /** The new address of a service the person added, when a reconnect changes
    *  it. May hold a key, so no error, log or view carries it. */
   readonly address?: string;
+  /** The accounts of the service Rome has at the moment it is asked, each with what
+   *  its credential holds. */
+  held(): Promise<readonly HeldGrant[]>;
 }
 
 /**

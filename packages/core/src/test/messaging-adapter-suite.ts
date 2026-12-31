@@ -14,7 +14,11 @@ import type { MessagingAdapter, MessagingFeature } from "../connections/messagin
 import { METHODS } from "../connections/messaging/messaging.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
-import type { ConnectionDescriptor, Credential, ProfileRecord } from "../connections/types.js";
+import type {
+  ConnectionDescriptor,
+  Credential,
+  Account as ReachedAccount,
+} from "../connections/types.js";
 import { createTestDb } from "./db.js";
 import { messagingOver } from "./fake-connections.js";
 
@@ -23,8 +27,8 @@ export interface MessagingStandIn {
   descriptor: ConnectionDescriptor;
   messaging: MessagingAdapter;
   credential: Credential;
-  /** What the sign-in said of the account. */
-  profile: ProfileRecord;
+  /** The account the sign-in reaches. */
+  account: ReachedAccount;
   /** A chat Rome may write in. */
   chatId: ChatId;
   /** The chat a message sent to `chatId` stands in, where that opens another. */
@@ -88,7 +92,7 @@ export function describeMessagingAdapter(
       close();
     });
 
-    const signIn = () => registry.giveGrant(kind, connectionId, on.credential, on.profile);
+    const signIn = () => registry.giveGrant(kind, connectionId, on.credential, on.account);
     const say = (text: string) => on.say!(text, { registry, connectionId });
 
     it("has exactly the features it names, each whole, also before the sign-in", async () => {

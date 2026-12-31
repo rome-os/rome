@@ -17,13 +17,11 @@ import type { ConnectionDescriptor, Credential } from "./types.js";
 
 const SERVICE = "fake-telegram";
 
-/** The paste-talk descriptor, naming its account by the profile's `botId`
- *  the way the Telegram descriptor does. */
+/** The paste-talk descriptor, whose accounts are bots. */
 function botIdDescriptor(setup?: SetupFn): ConnectionDescriptor {
   const { descriptor } = makePasteTalk();
   return {
     ...descriptor,
-    accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
     auth: setup ? { ...descriptor.auth, setup } : descriptor.auth,
   };
 }
@@ -56,11 +54,23 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     registry.register(botIdDescriptor(), makePasteTalk());
     try {
       const first = await registry.connect(SERVICE);
-      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), { botId: "100" }, ROMES);
+      await registry.giveGrant(
+        SERVICE,
+        first.id,
+        credentialFor("t-1"),
+        { id: "100", name: "100" },
+        ROMES,
+      );
       events.length = 0;
 
       await expect(
-        registry.giveGrant(SERVICE, first.id, credentialFor("t-9"), { botId: "900" }, ROMES),
+        registry.giveGrant(
+          SERVICE,
+          first.id,
+          credentialFor("t-9"),
+          { id: "900", name: "900" },
+          ROMES,
+        ),
       ).rejects.toThrow(/connected to another account/);
 
       expect(events).toEqual([]);
@@ -78,10 +88,14 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     const { registry, close } = setupRegistry();
     try {
       const first = await registry.connect(SERVICE);
-      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), { botId: "100" });
+      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), {
+        id: "100",
+        name: "100",
+      });
 
       const next = await registry.giveGrant(SERVICE, undefined, credentialFor("t-9"), {
-        botId: "900",
+        id: "900",
+        name: "900",
       });
 
       expect(next.id).not.toBe(first.id);
@@ -96,105 +110,11 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     }
   });
 
-  it.each([
-    ["names no Connection", () => undefined, {}],
-    ["names the Connection", (id: string) => id, {}],
-    ["asks for a new Connection", () => undefined, { newConnection: true }],
-  ] as const)("refuses a grant whose bot cannot be read once the kind has one: it %s", async (_, target, opts) => {
-    const { ledger, registry, close } = setupRegistry();
-    try {
-      const first = await registry.giveGrant(SERVICE, undefined, credentialFor("t-1"), {
-        botId: "100",
-      });
-      const before = await ledger.grantOf(first.id);
-
-      await expect(
-        registry.giveGrant(SERVICE, target(first.id), credentialFor("t-9"), {}, opts),
-      ).rejects.toThrow(/could not tell which .* account signed in/);
-
-      expect(registry.all().map((connection) => connection.id)).toEqual([first.id]);
-      await expect(ledger.grantOf(first.id)).resolves.toEqual(before);
-    } finally {
-      close();
-    }
-  });
-
-  it("adds no Connection for a bot that cannot be read while another is being disconnected", async () => {
-    const db = createTestDb();
-    let finish = () => {};
-    const revoked = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    let revoking = () => {};
-    const started = new Promise<void>((resolve) => {
-      revoking = resolve;
-    });
-    const descriptor = botIdDescriptor();
-    const registry = new ConnectionRegistry({
-      repository: new DrizzleConnectionsRepository(db.db),
-    });
-    registry.register({
-      ...descriptor,
-      onDisconnect: () =>
-        Effect.promise(() => {
-          revoking();
-          return revoked;
-        }),
-    });
-    try {
-      const first = await registry.giveGrant(SERVICE, undefined, credentialFor("t-1"), {
-        botId: "100",
-      });
-      const disconnected = registry.disconnect(first.id);
-      await started;
-
-      await expect(
-        registry.giveGrant(
-          SERVICE,
-          undefined,
-          credentialFor("t-9"),
-          {},
-          {
-            newConnection: true,
-          },
-        ),
-      ).rejects.toThrow(/could not tell which .* account signed in/);
-
-      finish();
-      await disconnected;
-    } finally {
-      db.close();
-    }
-  });
-
-  it("changes no Connection for a sign-in to Rome whose bot cannot be read", async () => {
-    const { ledger, registry, close } = setupRegistry();
-    try {
-      const first = await registry.giveGrant(SERVICE, undefined, credentialFor("t-1"), {
-        botId: "100",
-      });
-      const before = await ledger.grantOf(first.id);
-
-      const signedIn = await registry.giveGrant(
-        SERVICE,
-        undefined,
-        credentialFor("t-9"),
-        {},
-        { signIn: true },
-      );
-
-      expect(signedIn.id).toBe(first.id);
-      await expect(ledger.grantOf(first.id)).resolves.toEqual(before);
-    } finally {
-      close();
-    }
-  });
-
   it("reconnects a Connection whose bot was never known with one that cannot be read", async () => {
     const { ledger, registry, close } = setupRegistry();
     try {
-      const first = await registry.giveGrant(SERVICE, undefined, credentialFor("t-1"), {});
-      const fixed = await registry.giveGrant(SERVICE, first.id, credentialFor("t-2"), {});
+      const first = await registry.giveGrant(SERVICE, undefined, credentialFor("t-1"), undefined);
+      const fixed = await registry.giveGrant(SERVICE, first.id, credentialFor("t-2"), undefined);
       expect(fixed.id).toBe(first.id);
       expect(JSON.stringify(await ledger.grantOf(first.id))).toContain('"token":"t-2"');
     } finally {
@@ -205,7 +125,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
   it("connects a first bot that cannot be read", async () => {
     const { ledger, registry, close } = setupRegistry();
     try {
-      const first = await registry.giveGrant(SERVICE, undefined, credentialFor("t-1"), {});
+      const first = await registry.giveGrant(SERVICE, undefined, credentialFor("t-1"), undefined);
       await expect(ledger.grantOf(first.id)).resolves.toMatchObject({ state: "authorized" });
     } finally {
       close();
@@ -220,10 +140,22 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     registry.register(botIdDescriptor(), makePasteTalk());
     try {
       const first = await registry.connect(SERVICE);
-      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), { botId: "100" }, ROMES);
+      await registry.giveGrant(
+        SERVICE,
+        first.id,
+        credentialFor("t-1"),
+        { id: "100", name: "100" },
+        ROMES,
+      );
 
       await expect(
-        registry.giveGrant(SERVICE, undefined, credentialFor("t-9"), { botId: "900" }, ROMES),
+        registry.giveGrant(
+          SERVICE,
+          undefined,
+          credentialFor("t-9"),
+          { id: "900", name: "900" },
+          ROMES,
+        ),
       ).rejects.toThrow(/connected to another account/);
       expect(registry.all().map((connection) => connection.id)).toEqual([first!.id]);
     } finally {
@@ -235,24 +167,36 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     const { ledger, registry, close } = setupRegistry();
     try {
       const first = await registry.connect(SERVICE);
-      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), { botId: "100" });
+      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), {
+        id: "100",
+        name: "100",
+      });
 
-      await registry.giveGrant(SERVICE, first.id, credentialFor("t-2"), { botId: "100" });
+      await registry.giveGrant(SERVICE, first.id, credentialFor("t-2"), {
+        id: "100",
+        name: "100",
+      });
 
       await expect(ledger.grantOf(first.id)).resolves.toMatchObject({
         state: "authorized",
-        profile: { botId: "100" },
+        account: { id: "100", name: "100" },
       });
     } finally {
       close();
     }
   });
 
-  it("replaces the grant whole, so a fix with no profile leaves none behind", async () => {
+  it("replaces the grant whole, so a fix that names no account leaves none behind", async () => {
     const { ledger, registry, close } = setupRegistry();
     try {
       const first = await registry.connect(SERVICE);
-      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), { botId: "100" }, ROMES);
+      await registry.giveGrant(
+        SERVICE,
+        first.id,
+        credentialFor("t-1"),
+        { id: "100", name: "100" },
+        ROMES,
+      );
       await updateGrant(ledger, first.id, (current) => ({
         ...current,
         state: "degraded",
@@ -269,7 +213,6 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
 
       const grant = await ledger.grantOf(first.id);
       expect(grant).toMatchObject({ state: "authorized" });
-      expect(grant?.profile).toBeUndefined();
       expect(grant?.account).toBeUndefined();
       expect(grant?.reaches).toBeUndefined();
       expect(grant?.degraded).toBeUndefined();
@@ -282,14 +225,20 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     const { ledger, registry, close } = setupRegistry();
     try {
       const first = await registry.connect(SERVICE);
-      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), { botId: "100" });
+      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), {
+        id: "100",
+        name: "100",
+      });
       const second = await registry.connectAnother(SERVICE);
 
-      await registry.giveGrant(SERVICE, second.id, credentialFor("t-2"), { botId: "200" });
+      await registry.giveGrant(SERVICE, second.id, credentialFor("t-2"), {
+        id: "200",
+        name: "200",
+      });
 
       await expect(ledger.grantOf(second.id)).resolves.toMatchObject({
         state: "authorized",
-        profile: { botId: "200" },
+        account: { id: "200", name: "200" },
       });
     } finally {
       close();
@@ -300,11 +249,17 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     const { ledger, registry, close } = setupRegistry();
     try {
       const first = await registry.connect(SERVICE);
-      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), { botId: "100" });
+      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), {
+        id: "100",
+        name: "100",
+      });
       await registry.disconnect(first.id);
       const second = await registry.connectAnother(SERVICE);
 
-      await registry.giveGrant(SERVICE, second.id, credentialFor("t-1"), { botId: "100" });
+      await registry.giveGrant(SERVICE, second.id, credentialFor("t-1"), {
+        id: "100",
+        name: "100",
+      });
 
       await expect(ledger.grantOf(second.id)).resolves.toMatchObject({
         state: "authorized",
@@ -323,7 +278,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
             { name: "botId", label: "Bot id", secret: false },
           ],
         });
-        return { credential: credentialFor(token!), profile: { botId } };
+        return { credential: credentialFor(token!), account: { id: botId, name: botId } };
       });
     const { ledger, registry, close } = setupRegistry(pasteBot);
     try {
@@ -357,7 +312,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
             { name: "botId", label: "Bot id", secret: false },
           ],
         });
-        return { credential: credentialFor(token!), profile: { botId }, ...ROMES };
+        return { credential: credentialFor(token!), account: { id: botId, name: botId }, ...ROMES };
       });
     const { registry, close } = setupRegistry(pasteBot);
     try {
@@ -383,7 +338,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
   async function twoBots() {
     const rome = setupRegistry();
     const give = (id: string | undefined, token: string, botId: string, opts = {}) =>
-      rome.registry.giveGrant(SERVICE, id, credentialFor(token), { botId }, opts);
+      rome.registry.giveGrant(SERVICE, id, credentialFor(token), { id: botId, name: botId }, opts);
     const first = await give(undefined, "t-1", "100", { newConnection: true });
     const second = await give(undefined, "t-2", "200", { newConnection: true });
     await updateGrant(rome.ledger, first.id, (current) => ({
@@ -444,7 +399,10 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     const pasteBot: SetupFn = (interact) =>
       Effect.map(
         interact.prompt({ fields: [{ name: "botId", label: "Bot id", secret: false }] }),
-        ({ botId }) => ({ credential: credentialFor(`t-${botId}`), profile: { botId } }),
+        ({ botId }) => ({
+          credential: credentialFor(`t-${botId}`),
+          account: { id: botId, name: botId },
+        }),
       );
     const { registry, close } = setupRegistry(pasteBot);
     try {
@@ -474,7 +432,10 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     const { ledger, registry, close } = setupRegistry();
     try {
       const first = await registry.connect(SERVICE);
-      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), { botId: "100" });
+      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), {
+        id: "100",
+        name: "100",
+      });
       expect((await ledger.grantOf(first.id))?.reaches).toEqual({
         platform: SERVICE,
         accountId: "100",
@@ -494,11 +455,15 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       registry.register({ ...descriptor, connectionKind: "telegram" }, { messaging });
       registry.register({ ...descriptor, connectionKind: "telegram_user" }, { messaging });
       const bot = await registry.connect("telegram");
-      await registry.giveGrant("telegram", bot.id, credentialFor("t-1"), { botId: "100" });
+      await registry.giveGrant("telegram", bot.id, credentialFor("t-1"), {
+        id: "100",
+        name: "100",
+      });
       const user = await registry.connect("telegram_user");
 
       const refused = registry.giveGrant("telegram_user", user.id, credentialFor("s-1"), {
-        botId: "100",
+        id: "100",
+        name: "100",
       });
 
       await expect(refused).rejects.toMatchObject({
@@ -519,11 +484,14 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       const { descriptor, messaging } = makePasteTalk();
       registry.register({ ...descriptor, connectionKind: "feishu" }, { messaging });
       const feishu = await registry.connect("feishu");
-      await registry.giveGrant("feishu", feishu.id, credentialFor("t-1"), { botId: "100" });
+      await registry.giveGrant("feishu", feishu.id, credentialFor("t-1"), {
+        id: "100",
+        name: "100",
+      });
       const lark = await registry.connectAnother("feishu");
       const onLark = { ...credentialFor("t-2"), material: { token: "t-2", domain: "lark" } };
 
-      await registry.giveGrant("feishu", lark.id, onLark, { botId: "100" });
+      await registry.giveGrant("feishu", lark.id, onLark, { id: "100", name: "100" });
 
       expect(lark.state()).toBe("working");
     } finally {
@@ -535,13 +503,25 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     const { ledger, registry, close } = setupRegistry();
     try {
       const first = await registry.connect(SERVICE);
-      await registry.giveGrant(SERVICE, first.id, credentialFor("t-1"), { botId: "100" }, ROMES);
+      await registry.giveGrant(
+        SERVICE,
+        first.id,
+        credentialFor("t-1"),
+        { id: "100", name: "100" },
+        ROMES,
+      );
       // As for the later of two connections that reached one account.
       await updateGrant(ledger, first.id, (current) => ({ ...current, reaches: undefined }));
       expect((await ledger.grantOf(first.id))?.account?.id).toBe("100");
 
       await expect(
-        registry.giveGrant(SERVICE, first.id, credentialFor("t-9"), { botId: "900" }, ROMES),
+        registry.giveGrant(
+          SERVICE,
+          first.id,
+          credentialFor("t-9"),
+          { id: "900", name: "900" },
+          ROMES,
+        ),
       ).rejects.toThrow(/connected to another account/);
     } finally {
       close();
@@ -568,10 +548,14 @@ describe("ConnectionRegistry account participants", () => {
     });
     registry.register(botIdDescriptor());
     try {
-      await registry.giveGrant(SERVICE, undefined, credentialFor("t-1"), { botId: "100" });
+      await registry.giveGrant(SERVICE, undefined, credentialFor("t-1"), {
+        id: "100",
+        name: "100",
+      });
       const placeholder = await registry.connectAnother(SERVICE);
       await registry.giveGrant(SERVICE, placeholder.id, credentialFor("t-2"), {
-        botId: "200",
+        id: "200",
+        name: "200",
       });
 
       expect(minted).toEqual([
@@ -611,7 +595,8 @@ describe("ConnectionRegistry account records", () => {
     const { records, registry, close } = recordingRegistry();
     try {
       const conn = await registry.giveGrant(SERVICE, undefined, credentialFor("t-1"), {
-        botId: "100",
+        id: "100",
+        name: "100",
       });
       const account = records.byConnection(conn.id);
       expect(account).toMatchObject({ platformAccountId: "100", connectionId: conn.id });

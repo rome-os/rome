@@ -55,7 +55,7 @@ function harness(answer?: (endpoint: Endpoint) => unknown) {
         material: { appId: bot, appSecret: "synthetic-only", domain: "feishu" },
         expiresAt: "never",
       },
-      { appId: bot, domain: "feishu" },
+      { id: bot, name: bot },
     );
     return connection;
   };

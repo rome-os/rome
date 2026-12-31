@@ -7,7 +7,12 @@ export const shopifyCase: ServiceCase = {
   descriptor: () => oauthDescriptor("shopify"),
   account: (which) => ({
     credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },
-    profile: { subject: domain(which), login: domain(which), email: "owner@example.com" },
+    account: {
+      id: domain(which),
+      name: domain(which),
+      handle: domain(which),
+      email: "owner@example.com",
+    },
     name: domain(which),
   }),
   id: "shopify",

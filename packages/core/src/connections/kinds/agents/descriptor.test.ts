@@ -19,7 +19,6 @@ import {
   makeAgentsDescriptor,
   makeAgentsSetup,
   ownAccountAgentOf,
-  reviveAgentsProfile,
   toAgentInboundMessage,
 } from "./descriptor.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
@@ -27,6 +26,7 @@ import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.
 
 const ATLAS = "6f1c2d9e-0a4b-4c1d-9e2f-3a4b5c6d7e8f";
 const HOME = { agentId: "0d9e8f7a-6b5c-4d3e-8f1a-2b3c4d5e6f70", name: "home-rome" };
+const ACCOUNT = { id: HOME.agentId, name: "home-rome", handle: "home-rome" };
 
 function envelope(overrides: Partial<AgentMessageEnvelope> = {}): AgentMessageEnvelope {
   return {
@@ -336,7 +336,7 @@ describe("agents channel", () => {
       conn.connectionKind,
       conn.id,
       { material: HOME, expiresAt: "never" },
-      HOME,
+      ACCOUNT,
     );
     await until(() => conn.grantState() === "degraded");
     expect(conn.isUnlocked("chat")).toBe(false);
@@ -395,17 +395,10 @@ describe("agents channel", () => {
   it("records the agent Cloud assigned when the guardian connects", async () => {
     const setup = makeAgentsSetup(fakeClient([]));
     const grant = await runSetup(setup, { show: () => {} });
-    expect(grant.profile).toEqual(HOME);
+    expect(grant.account).toEqual(ACCOUNT);
     expect(grant.noSignIn).toBe(true);
-    // The instance token is the credential, so the grant records the agent only in its profile.
+    // The instance token is the credential, so only the account names the agent.
     expect(grant.credential.material).toEqual({});
-    expect(reviveAgentsProfile(HOME).handle).toBe("home-rome");
-  });
-
-  it("shows the name a grant from before agent ids recorded, rather than failing", () => {
-    expect(reviveAgentsProfile({ endpoint: "home-rome" }).handle).toBe("home-rome");
-    expect(reviveAgentsProfile({ endpointId: "ep-1", name: "home-rome" }).handle).toBe("home-rome");
-    expect(reviveAgentsProfile({}).handle).toBeUndefined();
   });
 });
 
@@ -425,7 +418,7 @@ describeMessagingAdapter("agents", () => {
     descriptor: makeAgentsDescriptor(deps),
     messaging: agentsMessaging(deps),
     credential: { material: {}, expiresAt: "never" },
-    profile: { agentId: HOME.agentId, name: HOME.name },
+    account: ACCOUNT,
     chatId: ATLAS as ChatId,
     heardIn: { chatId: ATLAS, accountId: ATLAS },
     say: (text) => pages.push([envelope({ messageId: `said-${++id}`, text })]),

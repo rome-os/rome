@@ -15,7 +15,6 @@
 
 import { Effect } from "effect";
 import { Bot, GrammyError } from "grammy";
-import { z } from "zod";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import type { ChatId } from "../../types.js";
 import { TelegramAdapter, type CreateTelegramBot } from "./telegram.js";
@@ -40,68 +39,6 @@ export function isTelegramAuthError(err: unknown): boolean {
 /** The refused credential `error` tells of, or null when it tells of none. */
 const refusalOf = (error: Error): CredentialRejected | null =>
   isTelegramAuthError(error) ? new CredentialRejected({ cause: error }) : null;
-
-// The grant's profile — the identity @BotFather reports for the token
-// (getMe). Declared next to the material shape ({ token }); the parse OUTPUT is
-// exactly what lands on the grant row as the opaque ProfileRecord, and the same
-// schema re-runs on revive so a stored record that no longer matches fails loudly
-// rather than rendering sparsely. Both fields optional: a token whose getMe
-// identity was never captured stays sparse-but-valid.
-export const telegramGrantProfileSchema = z
-  .object({
-    /** Numeric bot id, stringified (owner-side identity; not a display field). */
-    botId: z.string().min(1).optional(),
-    /** `@handle` from getMe — the bot's public identity. */
-    botUsername: z.string().min(1).optional(),
-  })
-  .strict();
-export type TelegramGrantProfile = z.infer<typeof telegramGrantProfileSchema>;
-
-/** Pure display projection: the @handle reads as the bot's handle. `botId` is
- *  owner-side identity and never widens the display surface. */
-export function toTelegramDisplay(profile: TelegramGrantProfile): ProfileDisplay {
-  return Object.freeze({
-    displayName: undefined,
-    handle: profile.botUsername,
-    email: undefined,
-    avatarUrl: undefined,
-  });
-}
-
-/** Revive a stored telegram profile: re-parse with the schema, then map through
- *  the pure display function (fail-closed on a record that no longer matches). */
-export function reviveTelegramProfile(record: ProfileRecord): ProfileDisplay {
-  return toTelegramDisplay(telegramGrantProfileSchema.parse(record));
-}
-
-/** The identity fields the telegram settings row carries (getMe output). Values
- *  are untrusted persisted JSON — typed `unknown` so a wrong-typed value reaches
- *  the strict parse instead of being coerced or dropped before it. */
-export interface TelegramProfileSource {
-  botId?: unknown;
-  botUsername?: unknown;
-}
-
-/** Build the parsed grant profile from the settings row, or null when the row
- *  carries no identity to record (null / undefined / "" are the absent cases).
- *  Only a string or FINITE-number `botId` is stringified to the schema's string
- *  shape (getMe reports a number); every other present value flows through
- *  untouched so the strict parse rejects it — never coerced into a storable
- *  string like "[object Object]" (fail-closed). */
-export function telegramProfileFromSettings(
-  settings: TelegramProfileSource,
-): TelegramGrantProfile | null {
-  const raw: Record<string, unknown> = {};
-  const { botId, botUsername } = settings;
-  if (typeof botId === "number" && Number.isFinite(botId)) {
-    raw.botId = String(botId);
-  } else if (botId != null && botId !== "") {
-    raw.botId = botId;
-  }
-  if (botUsername != null && botUsername !== "") raw.botUsername = botUsername;
-  if (Object.keys(raw).length === 0) return null;
-  return telegramGrantProfileSchema.parse(raw);
-}
 
 /**
  * The runtime deps the Telegram descriptor needs, threaded from index.ts at
@@ -129,7 +66,7 @@ export interface TelegramDescriptorDeps {
 type GrammySignal = NonNullable<Parameters<Bot["api"]["getUpdates"]>[1]>;
 
 /** Default identity probe: validate the token via getMe and return the bot's id
- *  + `@handle` for the grant profile. The abort signal threads into the grammy
+ *  + `@handle` for the account. The abort signal threads into the grammy
  *  call so a cancel interrupts the in-flight request. */
 async function pingTelegramIdentity(
   createBot: CreateTelegramBot,
@@ -169,12 +106,13 @@ export function makeTelegramSetup(deps: {
         ),
     );
 
-    const profile =
-      telegramProfileFromSettings({ botId: identity.botId, botUsername: identity.botUsername }) ??
-      undefined;
     return {
       credential: { material: { token }, expiresAt: "never" },
-      profile,
+      account: {
+        id: String(identity.botId),
+        name: identity.botUsername,
+        handle: identity.botUsername,
+      },
       summary: {
         title: "Telegram connected",
         body: [
@@ -204,8 +142,6 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
       "A bot that people message, and Rome answers. It cannot read the guardian's own Telegram chats.",
     // Finished on the dashboard: its setup asks for the bot's token in a form.
     finishesOn: "web",
-    reviveProfile: (record) => reviveTelegramProfile(record),
-    accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
     auth: botScheme,
   };
 }

@@ -10,6 +10,7 @@ import { SetupSession } from "./session.js";
 import type { SetupGrant, SetupFn } from "./types.js";
 
 const CRED: SetupGrant["credential"] = { material: { token: "t" }, expiresAt: "never" };
+const ACCOUNT: SetupGrant["account"] = { id: "bot-1", name: "rome" };
 
 /** A deferred promise handle for driving in-coroutine external waits from tests. */
 function deferred<T>(): {
@@ -31,7 +32,7 @@ describe("SetupSession", () => {
     const fn: SetupFn = (interact) =>
       Effect.gen(function* () {
         yield* interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       });
     const session = new SetupSession({ fn, commit: async () => {} });
     await session.started();
@@ -50,7 +51,7 @@ describe("SetupSession", () => {
           fields: [{ name: "token", label: "Token", secret: true }],
         });
         seen.push(answers);
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       });
     const commit = rs.fn(async () => {});
     const session = new SetupSession({ fn, commit });
@@ -73,7 +74,7 @@ describe("SetupSession", () => {
           if (token === "good") break;
           error = "That token was rejected.";
         }
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       });
     const session = new SetupSession({ fn, commit: async () => {} });
     await session.started();
@@ -101,7 +102,7 @@ describe("SetupSession", () => {
           "guardian-link",
           promised(() => gate.promise),
         );
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       });
     const session = new SetupSession({ fn, commit: async () => {} });
     await session.started();
@@ -121,7 +122,7 @@ describe("SetupSession", () => {
     });
     const grant: SetupGrant = {
       credential: CRED,
-      profile: { botUsername: "rome" },
+      account: ACCOUNT,
       summary: { title: "Connected" },
     };
     const fn: SetupFn = (interact) =>
@@ -162,7 +163,7 @@ describe("SetupSession", () => {
             return neverResolves.promise; // ignores the signal on purpose
           }),
         );
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       });
     const session = new SetupSession({ fn, commit });
     await session.started();
@@ -180,7 +181,7 @@ describe("SetupSession", () => {
     let commitSignal: AbortSignal | undefined;
     const commitStarted = deferred<void>();
     const session = new SetupSession({
-      fn: () => Effect.succeed({ credential: CRED }),
+      fn: () => Effect.succeed({ credential: CRED, account: ACCOUNT }),
       commit: async (_grant, signal) => {
         commitSignal = signal;
         commitStarted.resolve();
@@ -202,7 +203,7 @@ describe("SetupSession", () => {
             throw new Error("bad URL");
           }),
         );
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       });
     const session = new SetupSession({ fn, commit: async () => {} });
     await rs.waitFor(() => expect(session.state).toEqual({ status: "failed", reason: "bad URL" }));
@@ -213,7 +214,7 @@ describe("SetupSession", () => {
     const fn: SetupFn = (interact) =>
       Effect.gen(function* () {
         yield* interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       });
     const session = new SetupSession({ fn, commit });
     await session.started();
@@ -226,7 +227,7 @@ describe("SetupSession", () => {
     const fn: SetupFn = (interact) =>
       Effect.gen(function* () {
         yield* interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       });
     const session = new SetupSession({ fn, commit: async () => {} });
     await session.started();
@@ -243,7 +244,7 @@ describe("SetupSession", () => {
     const fn: SetupFn = (interact) =>
       Effect.gen(function* () {
         yield* interact.prompt({ fields: [{ name: "token", label: "Token", secret: true }] });
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       });
     const session = new SetupSession({ fn, commit });
     await session.started();
@@ -257,7 +258,7 @@ describe("SetupSession", () => {
       Effect.gen(function* () {
         const payload = yield* interact.redirect("https://example.com/oauth");
         seen.push(payload);
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       });
     const session = new SetupSession({ fn, commit: async () => {} });
     await session.started();
@@ -275,7 +276,7 @@ describe("SetupSession", () => {
     const session = new SetupSession({
       fn: () =>
         Effect.acquireRelease(Effect.void, () => Effect.sync(() => seen.push("let go"))).pipe(
-          Effect.as({ credential: CRED }),
+          Effect.as({ credential: CRED, account: ACCOUNT }),
         ),
       commit: async () => void seen.push("written"),
     });
@@ -288,7 +289,7 @@ describe("SetupSession", () => {
       fn: (interact) =>
         Effect.acquireRelease(Effect.void, () => Effect.never).pipe(
           Effect.andThen(interact.prompt({ fields: [] })),
-          Effect.as({ credential: CRED }),
+          Effect.as({ credential: CRED, account: ACCOUNT }),
         ),
       commit: async () => {},
     });

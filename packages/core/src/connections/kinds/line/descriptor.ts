@@ -18,14 +18,7 @@ import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
 import type { ChatLink } from "@rome/api-types/connection-kinds";
 import QRCode from "qrcode";
-import type {
-  AuthScheme,
-  ConnectionDescriptor,
-  Credential,
-  ProfileDisplay,
-  ProfileRecord,
-  SecretRecord,
-} from "../../types.js";
+import type { Account, AuthScheme, ConnectionDescriptor, SecretRecord } from "../../types.js";
 import { LineAdapter } from "./adapter.js";
 import { type LineApi, type LineCredentials, lineApi } from "./api.js";
 import { LineCredentialRefused } from "./errors.js";
@@ -47,26 +40,6 @@ const LINE_USER_ID = /^U[0-9a-f]{32}$/;
 export function directChatOf(userId: string): ChatId | null {
   const trimmed = userId.trim();
   return LINE_USER_ID.test(trimmed) ? (trimmed as ChatId) : null;
-}
-
-const lineGrantProfileSchema = z
-  .object({
-    /** The bot's user id, which LINE names in every webhook call. */
-    botUserId: z.string().min(1),
-    /** The `@` id people find the account by. */
-    basicId: z.string().min(1),
-    displayName: z.string().optional(),
-  })
-  .strict();
-
-function toLineDisplay(record: ProfileRecord): ProfileDisplay {
-  const profile = lineGrantProfileSchema.parse(record);
-  return Object.freeze({
-    displayName: profile.displayName,
-    handle: profile.basicId,
-    email: undefined,
-    avatarUrl: undefined,
-  });
 }
 
 interface LineMaterial extends SecretRecord {
@@ -278,11 +251,13 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
               material: { ...credentials, botUserId: bot.userId } satisfies LineMaterial,
               expiresAt: "never" as const,
             },
-            profile: lineGrantProfileSchema.parse({
-              botUserId: bot.userId,
-              basicId: bot.basicId,
+            account: {
+              id: bot.userId,
+              name: bot.basicId,
+              // The `@` id people find the account by.
+              handle: bot.basicId,
               displayName: bot.displayName,
-            }),
+            },
             summary: yield* ctx.step("line-self-check", call(lineSelfCheck(api, bot.basicId))),
           };
         },
@@ -314,9 +289,6 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
       "An official account that people message, and Rome answers. It cannot read the guardian's own LINE chats.",
     // Finished on the dashboard: its setup asks for the channel's id and secret in a form.
     finishesOn: "web",
-    reviveProfile: toLineDisplay,
-    accountIdOf: (record) =>
-      typeof record.botUserId === "string" && record.botUserId ? record.botUserId : null,
     auth: scheme,
   };
 }
