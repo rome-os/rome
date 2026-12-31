@@ -3139,7 +3139,7 @@ async function main() {
       requester: requestRomeCloudAccount,
       connected: async () =>
         new Map(
-          (await connectionRegistry.grantsOf(SLACK_APP_KIND)).map(({ account }) => [
+          (await connectionRegistry.heldOf(SLACK_APP_KIND)).map(({ account }) => [
             slackAppTeamOf(account),
             account?.id,
           ]),

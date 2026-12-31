@@ -18,7 +18,7 @@
 import { accessOf } from "../../access.js";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
+import { heldAccount, fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId, OutgoingMessage, ChannelMessage } from "@rome-os/app-runtime";
 import { createTestDb } from "../../../test/db.js";
 import { installTestClock } from "../../../test/kit/index.js";
@@ -173,7 +173,7 @@ describe("telegram_user descriptor shape", () => {
   it("session scheme: only the guardian renews it", async () => {
     const scheme = accessOf(makeTelegramUserDescriptor());
     await expect(
-      Effect.runPromise(scheme.renewAccess({ material: {}, expiresAt: "never" }, undefined)),
+      Effect.runPromise(scheme.renewAccess(heldAccount({ material: {}, expiresAt: "never" }))),
     ).rejects.toBeInstanceOf(CredentialRejected);
   });
 

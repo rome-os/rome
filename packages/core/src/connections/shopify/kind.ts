@@ -62,6 +62,4 @@ export const shopifyKind: OAuthKind = {
   agentSummary:
     "Reads and updates products and inventory, and reads orders. It can do nothing else in the store.",
   adapter: shopify,
-  // An account without its store has no address, and the service says to reconnect.
-  address: (account) => (account?.handle ? `https://${account.handle}` : ""),
 };

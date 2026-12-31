@@ -82,7 +82,7 @@ function world(real?: AddedServiceAccess) {
       ...its,
       renewAccess: () => Effect.fail(new CredentialRejected({})),
       events: () => [],
-      createClient: (address, credential) => ({
+      createClient: ({ address, credential }) => ({
         callTool: (name) =>
           Effect.sync(() => {
             called.push(`${name} ${address} ${credential.material.key}`);

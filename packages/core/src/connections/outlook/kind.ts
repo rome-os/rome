@@ -26,5 +26,4 @@ export const outlookKind: OAuthKind = {
     "Reads mail. Sends new mail, each message approved by the guardian. It cannot change, move or delete mail, and has no attachments, drafts, calendar or contacts.",
   adapter: outlook,
   mailReader: outlookReader,
-  address: OUTLOOK_ADDRESS,
 };

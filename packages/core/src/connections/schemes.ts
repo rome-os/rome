@@ -8,7 +8,7 @@ import type { AuthScheme, Credential, SecretRecord } from "./types.js";
 
 /** The renewal of a credential only the guardian can replace: a pasted token,
  *  a paired or signed-in session, an app's approval. */
-export const guardianOnly: AuthScheme["renew"] = () =>
+export const guardianOnly = (): Effect.Effect<never, CredentialRejected> =>
   Effect.fail(new CredentialRejected({ cause: new Error("the platform asks for a new sign-in") }));
 
 /** A credential the guardian pasted in the kind's setup, such as a bot
@@ -44,12 +44,12 @@ export function romeCloudOAuth(opts: {
   refresh?: (refreshToken: string) => Promise<Credential>;
 }): AuthScheme {
   return {
-    renew(cred) {
+    renew({ credential }) {
       const { refresh } = opts;
-      const { refreshToken } = cred.material;
+      const { refreshToken } = credential.material;
       // Without a refresh path, a stale or refused bundle can only be replaced by
       // the guardian reconnecting.
-      if (!refresh || !refreshToken) return guardianOnly(cred);
+      if (!refresh || !refreshToken) return guardianOnly();
       return Effect.tryPromise({
         try: () => refresh(refreshToken),
         catch: (cause) =>

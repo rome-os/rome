@@ -4,11 +4,12 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { CredentialRejected } from "./errors.js";
 import { pasted, romeCloudOAuth } from "./schemes.js";
+import { heldAccount } from "./test-fixtures.js";
 
 describe("pasted", () => {
   it("refuses to renew: only the guardian gives a new credential", async () => {
     await expect(
-      Effect.runPromise(pasted().renew({ material: {}, expiresAt: "never" })),
+      Effect.runPromise(pasted().renew(heldAccount({ material: {}, expiresAt: "never" }))),
     ).rejects.toBeInstanceOf(CredentialRejected);
   });
 
@@ -25,10 +26,12 @@ describe("romeCloudOAuth", () => {
     const scheme = romeCloudOAuth({});
     await expect(
       Effect.runPromise(
-        scheme.renew({
-          material: { accessToken: "gho_x", refreshToken: "ghr_y" },
-          expiresAt: "never",
-        }),
+        scheme.renew(
+          heldAccount({
+            material: { accessToken: "gho_x", refreshToken: "ghr_y" },
+            expiresAt: "never",
+          }),
+        ),
       ),
     ).rejects.toBeInstanceOf(CredentialRejected);
   });
@@ -40,10 +43,12 @@ describe("romeCloudOAuth", () => {
 
     await expect(
       Effect.runPromise(
-        scheme.renew({
-          material: { accessToken: "shpat_old", refreshToken: "shprt_old" },
-          expiresAt: new Date(0),
-        }),
+        scheme.renew(
+          heldAccount({
+            material: { accessToken: "shpat_old", refreshToken: "shprt_old" },
+            expiresAt: new Date(0),
+          }),
+        ),
       ),
     ).resolves.toBe(next);
     expect(refresh).toHaveBeenCalledWith("shprt_old");
@@ -53,10 +58,12 @@ describe("romeCloudOAuth", () => {
     const renewing = (failure: Error) =>
       Effect.runPromise(
         Effect.flip(
-          romeCloudOAuth({ refresh: () => Promise.reject(failure) }).renew({
-            material: { accessToken: "old", refreshToken: "spent" },
-            expiresAt: new Date(0),
-          }),
+          romeCloudOAuth({ refresh: () => Promise.reject(failure) }).renew(
+            heldAccount({
+              material: { accessToken: "old", refreshToken: "spent" },
+              expiresAt: new Date(0),
+            }),
+          ),
         ),
       );
     const refused = new CredentialRejected({ cause: new Error("invalid_grant") });
@@ -73,7 +80,9 @@ describe("romeCloudOAuth", () => {
 
     await expect(
       Effect.runPromise(
-        scheme.renew({ material: { accessToken: "shpat_old" }, expiresAt: new Date(0) }),
+        scheme.renew(
+          heldAccount({ material: { accessToken: "shpat_old" }, expiresAt: new Date(0) }),
+        ),
       ),
     ).rejects.toBeInstanceOf(CredentialRejected);
     expect(refresh).not.toHaveBeenCalled();

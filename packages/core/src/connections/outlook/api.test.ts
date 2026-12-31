@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
 import { Mailbox, outlookSenderAddress } from "./api.js";
 import { OUTLOOK_SUBSCRIPTION_RESOURCE } from "./subscription.js";
-import { acting } from "../test-fixtures.js";
+import { heldAccount, acting } from "../test-fixtures.js";
 
 const message = {
   from: "Guardian@Example.com",
@@ -15,12 +15,10 @@ const message = {
 const mailbox = () =>
   acting(
     oauthDescriptor("microsoft").adapter!.createClient(
-      "https://graph.microsoft.com",
-      {
+      heldAccount({
         material: { accessToken: "test-token" },
         expiresAt: "never",
-      },
-      "c1",
+      }),
     ),
   );
 const read = (args: Record<string, unknown>) => mailbox().callTool!("read", args);

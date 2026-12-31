@@ -36,10 +36,7 @@ const call = defineTool({
     timeoutMs: z.number().int().min(DISCORD_MIN_TIMEOUT_MS).max(DISCORD_MAX_TIMEOUT_MS).optional(),
   }),
   rome: { timeoutMs: DISCORD_MAX_TIMEOUT_MS },
-  run: Effect.fnUntraced(function* (
-    { address, api }: Pick<DiscordAppCloud, "api"> & { address: string },
-    input,
-  ) {
+  run: Effect.fnUntraced(function* ({ api }: Pick<DiscordAppCloud, "api">, input) {
     // Keeps the path inside Discord's API: this Rome's token also opens the
     // Worker's own routes.
     const request = yield* Effect.try({
@@ -61,7 +58,7 @@ const call = defineTool({
     }).pipe(Effect.catch((invalid) => Effect.succeed({ invalid })));
     if ("invalid" in request)
       return toolError(`Invalid arguments. ${request.invalid}.`, { reason: "invalid_input" });
-    return yield* api(address, request).pipe(
+    return yield* api(request).pipe(
       Effect.map((answer) =>
         answer.status >= 200 && answer.status < 300
           ? toolData(answer)
@@ -92,8 +89,8 @@ export const discordAppServiceAdapter = (
   ...access,
   tools: () => tools,
   events: () => [],
-  createClient: (address) => ({
-    callTool: callerOf(tools, { address, api: cloud.api }),
+  createClient: () => ({
+    callTool: callerOf(tools, cloud),
     followEvents: followNothing,
     close: Effect.void,
   }),

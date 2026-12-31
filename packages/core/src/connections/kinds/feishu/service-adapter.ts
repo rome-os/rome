@@ -26,8 +26,8 @@ export function feishuServiceAdapter(
     ...access,
     tools: () => tools,
     events: () => [],
-    createClient(_address, { material }) {
-      const app = material as unknown as FeishuAppMaterial;
+    createClient({ credential }) {
+      const app = credential.material as unknown as FeishuAppMaterial;
       const closed = Deferred.makeUnsafe<never, NoAnswer>();
       return {
         callTool: callerOf(tools, {

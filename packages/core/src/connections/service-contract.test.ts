@@ -23,7 +23,6 @@ const CONTRACT = {
     needsRomeCloud: true,
     adapter: true,
     serviceId: true,
-    address: true,
     auth: true,
   } satisfies Members<ConnectionDescriptor>,
   "ConnectionDescriptor.added": { host: true, lets: true } satisfies Members<
@@ -37,7 +36,6 @@ const CONTRACT = {
     tools: true,
     events: true,
     createClient: true,
-    followWhileBroken: true,
   } satisfies Members<ServiceAdapter>,
   ServiceClient: {
     callTool: true,

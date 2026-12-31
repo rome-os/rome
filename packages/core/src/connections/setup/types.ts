@@ -17,8 +17,7 @@
 import type { Effect, Scope } from "effect";
 import type { DrizzleTx } from "../../db/index.js";
 import type { ServiceTool } from "../service-adapter.js";
-import type { HeldGrant } from "../registry.js";
-import type { Account, Credential } from "../types.js";
+import type { Account, Credential, Held } from "../types.js";
 
 /** One selectable option on a `SetupFormField`: a bare value or a `{ value, label }` pair. */
 export type SetupFormFieldOption = string | { value: string; label: string };
@@ -212,9 +211,9 @@ export interface SetupContext {
   /** The new address of a service the person added, when a reconnect changes
    *  it. May hold a key, so no error, log or view carries it. */
   readonly address?: string;
-  /** The accounts of the service Rome has at the moment it is asked, each with what
-   *  its credential holds. The one the setup fixes comes first. */
-  held(): Promise<readonly HeldGrant[]>;
+  /** The accounts of the service Rome has at the moment it is asked. The one the setup
+   *  fixes comes first. */
+  held(): Promise<readonly Held[]>;
 }
 
 /**

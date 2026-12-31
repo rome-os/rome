@@ -19,7 +19,7 @@ export const lacksPermission = (
 
 /** The connections of `registry` whose kinds have an adapter, read each time. */
 export function heldConnections(
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "registeredKinds">,
+  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "receiveEvents" | "registeredKinds">,
 ): HeldConnections {
   return {
     addedAt: hostOfAddedServiceId,
@@ -38,7 +38,7 @@ export function heldConnections(
             tools: descriptor.adapter.tools(connection.id),
             callTool: connection.act?.callTool,
             followEvents: connection.act?.followEvents,
-            followWhileBroken: descriptor.adapter.followWhileBroken?.(connection.id),
+            receiveEvents: (ask) => registry.receiveEvents(connection.id, ask),
           },
         ];
       }),

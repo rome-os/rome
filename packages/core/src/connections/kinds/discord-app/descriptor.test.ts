@@ -4,7 +4,7 @@ import { Deferred, Effect, Exit, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
 import { accessOf } from "../../access.js";
-import { runSetup, driven, fakeKit } from "../../test-fixtures.js";
+import { heldAccount, runSetup, driven, fakeKit } from "../../test-fixtures.js";
 import type { SecretRecord } from "../../types.js";
 import {
   ADD_TO_SERVER,
@@ -140,7 +140,7 @@ describe("Rome's Discord bot connection", () => {
     expect(descriptor).toMatchObject({ connectionKind: "discord_app", label: "Discord" });
     expect(discordAppMessaging(deps).chatRules).toEqual({ offers: [] });
     await Effect.runPromise(
-      accessOf(descriptor).revokeAccess!({ material: {}, expiresAt: "never" }, undefined),
+      accessOf(descriptor).revokeAccess!(heldAccount({ material: {}, expiresAt: "never" })),
     );
     expect(disconnect).toHaveBeenCalled();
   });

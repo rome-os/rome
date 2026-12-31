@@ -24,14 +24,14 @@ const accessOf = Effect.fnUntraced(function* ({ credential, person, answer, held
   const accounts = yield* promised(held);
   // An account connected before Rome kept the lasting id is known by the bot, or else by its
   // name, which two workspaces can share.
-  const older = accounts.filter(({ material }) => !lasting || !material.lasting);
+  const older = accounts.filter(({ credential }) => !lasting || !credential.material.lasting);
   const known =
     accounts.find(
-      ({ material, account }) =>
-        lasting && (material.lasting === lasting || account?.id === lasting),
+      ({ credential, account }) =>
+        lasting && (credential.material.lasting === lasting || account.id === lasting),
     ) ??
-    older.find(({ account }) => botId && account?.id === botId) ??
-    (login && (lasting ?? botId) ? older.find(({ account }) => account?.name === name) : undefined);
+    older.find(({ account }) => botId && account.id === botId) ??
+    (login && (lasting ?? botId) ? older.find(({ account }) => account.name === name) : undefined);
   return {
     credential: lasting
       ? { ...credential, material: { ...credential.material, lasting } }
@@ -50,5 +50,4 @@ export const notionKind: OAuthKind = {
   agentSummary:
     "Reads and edits the pages and databases shared with it. Deleting, commenting and changes that can lose data need the guardian's approval.",
   adapter: notion,
-  address: "https://api.notion.com",
 };

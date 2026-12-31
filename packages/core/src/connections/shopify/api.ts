@@ -96,9 +96,9 @@ export const shopify = (
   ...access,
   tools: () => tools,
   events: () => [],
-  createClient: (address, credential) => ({
+  createClient: ({ account, credential }) => ({
     callTool: callerOf(tools, {
-      domain: address.replace("https://", ""),
+      domain: account.id ?? "",
       token: credential.material.accessToken?.trim() ?? "",
     }),
     followEvents: followNothing,

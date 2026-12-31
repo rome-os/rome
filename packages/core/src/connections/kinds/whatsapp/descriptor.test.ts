@@ -5,7 +5,7 @@ import { accessOf } from "../../access.js";
 import { promised } from "../../promised.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
-import { fakeKit, driven } from "../../test-fixtures.js";
+import { heldAccount, fakeKit, driven } from "../../test-fixtures.js";
 import type { ChatId, ChannelMessage } from "@rome-os/app-runtime";
 import type { AuthenticationState } from "@whiskeysockets/baileys";
 import { Effect } from "effect";
@@ -93,7 +93,7 @@ describe("whatsapp descriptor shape", () => {
   it("setup-driven scheme: renew is fix", async () => {
     const scheme = accessOf(createWhatsAppDescriptor({ syncSinkOf: () => noSync }));
     await expect(
-      Effect.runPromise(scheme.renewAccess(sessionCred(), undefined)),
+      Effect.runPromise(scheme.renewAccess(heldAccount(sessionCred()))),
     ).rejects.toBeInstanceOf(CredentialRejected);
   });
 

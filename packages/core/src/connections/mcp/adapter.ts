@@ -18,7 +18,7 @@ import {
   type ServiceClient,
   type ToolResult,
 } from "../service-adapter.js";
-import type { Credential } from "../types.js";
+import type { Held } from "../types.js";
 import { renewAccess, tokenOf } from "./credential.js";
 import {
   CALL_LIMIT_MS,
@@ -36,8 +36,7 @@ export const remoteMcp = (
   ...its,
   renewAccess,
   events: () => [],
-  createClient: (address, credential, connectionId) =>
-    makeClient(address, credential, () => its.tools(connectionId)),
+  createClient: (account) => makeClient(account, () => its.tools(account.connection)),
 });
 
 /** A request that came to nothing. */
@@ -55,8 +54,7 @@ const staysOpen = (error: unknown) =>
   error instanceof InsufficientScopeError || error instanceof ProtocolError;
 
 function makeClient(
-  address: string,
-  credential: Credential,
+  { address = "", credential }: Held,
   tools: () => ReturnType<ServiceAdapter["tools"]>,
 ): ServiceClient {
   const { host } = new URL(address);

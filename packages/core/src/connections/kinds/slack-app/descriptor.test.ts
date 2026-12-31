@@ -1,6 +1,6 @@
 import { SetupSession } from "../../setup/session.js";
 import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
-import { fakeKit, runSetup, driven } from "../../test-fixtures.js";
+import { heldAccount, fakeKit, runSetup, driven } from "../../test-fixtures.js";
 import type { SecretRecord } from "../../types.js";
 import { Effect } from "effect";
 import { CredentialRejected, Disconnected } from "../../errors.js";
@@ -659,11 +659,10 @@ describe("a Slack workspace as a call names it", () => {
 
 describe("a workspace approved again after Slack gave Rome another bot there", () => {
   it("is the account Rome has", async () => {
-    const held = {
-      connectionId: "c1",
-      material: MATERIAL,
-      account: { ...ACCOUNT, id: "T_A/U_OLD" },
-    };
+    const held = heldAccount(
+      { material: MATERIAL, expiresAt: "never" },
+      { account: { ...ACCOUNT, id: "T_A/U_OLD" } },
+    );
     const grant = await runSetup(setup(cloud()), interaction().interact, {
       held: async () => [held],
     });
@@ -674,10 +673,12 @@ describe("a workspace approved again after Slack gave Rome another bot there", (
 describe("disconnecting the Slack app in Rome (R8)", () => {
   const disconnect = (overrides: Parameters<typeof descriptor>[0], material: SecretRecord) =>
     Effect.runPromise(
-      descriptor(overrides).adapter!.revokeAccess!("https://slack.com/api", {
-        material,
-        expiresAt: "never",
-      }),
+      descriptor(overrides).adapter!.revokeAccess!(
+        heldAccount({
+          material,
+          expiresAt: "never",
+        }),
+      ),
     );
 
   it("asks the Worker to revoke the token at Slack and let go of the workspace", async () => {

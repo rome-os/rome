@@ -26,7 +26,7 @@ import {
 } from "./adapter.js";
 import { discordAppServiceAdapter } from "./api.js";
 import { DiscordAppCredentialRefused } from "./errors.js";
-import { DISCORD_WORKER_ORIGIN, type DiscordAppCloud } from "./worker.js";
+import type { DiscordAppCloud } from "./worker.js";
 
 const log = createLogger("discord-app");
 
@@ -164,13 +164,12 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
       "Reads channels and sends messages as Rome's own bot, only in the servers and direct messages it is in.",
     // Finished on the dashboard: the bot is of use only once it is in a server, and only the dashboard's page adds it to one.
     finishesOn: "web",
-    address: DISCORD_WORKER_ORIGIN,
     serviceId: "discord",
     adapter: discordAppServiceAdapter(
       {
         requestAccess: throughRomeCloud(makeDiscordAppSetup(deps)),
         // Access comes through the setup only. A refused token needs the setup again.
-        renewAccess: (_address, credential) => guardianOnly(credential),
+        renewAccess: guardianOnly,
         // Every binding of this instance goes at the Worker, and the bot leaves
         // servers no other Rome uses.
         revokeAccess: () =>

@@ -7,6 +7,7 @@ import type { FeishuAdapter } from "./feishu.js";
 import { feishuRuntime } from "./run.js";
 import { feishuServiceAdapter } from "./service-adapter.js";
 import { addressOf, type FeishuRequest } from "./transport.js";
+import { heldAccount } from "../../test-fixtures.js";
 
 /** An open Feishu account. `ask` stands in for Feishu, or the SDK runs for real.
  *  Every request `ask` gets has left Rome. */
@@ -17,7 +18,7 @@ export function openFeishu(
   const adapter = feishuServiceAdapter(
     {
       requestAccess: () => Effect.never,
-      renewAccess: (_address, credential) => Effect.succeed(credential),
+      renewAccess: ({ credential }) => Effect.succeed(credential),
     },
     ask &&
       (() => (endpoint, leaving) =>
@@ -27,12 +28,10 @@ export function openFeishu(
         })),
   );
   const client = adapter.createClient(
-    addressOf(material.domain),
-    {
+    heldAccount({
       material: { ...material },
       expiresAt: "never",
-    },
-    "c1",
+    }),
   );
   const callTool = (name: string, args: Record<string, unknown>) =>
     settled(client.callTool(name, args));

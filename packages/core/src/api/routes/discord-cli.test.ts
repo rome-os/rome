@@ -14,6 +14,7 @@ import {
 import { discordAppCase } from "../../connections/kinds/discord-app/test-case.js";
 import type { ApiDeps } from "../deps.js";
 import { discordCliRoutes } from "./discord-cli.js";
+import { heldAccount } from "../../connections/test-fixtures.js";
 
 const SETUP_KEYS = {
   new: "discord",
@@ -388,7 +389,7 @@ describe("Discord CLI loopback broker routes", () => {
       });
       const { credential, name } = discordAppCase.account("first");
       const { adapter } = discordAppCase.descriptor();
-      const client = adapter!.createClient("https://discord.romeos.io", credential, "c1");
+      const client = adapter!.createClient(heldAccount(credential));
       const routes = discordCliRoutes(
         {
           connections: new RomeConnections({
@@ -403,6 +404,7 @@ describe("Discord CLI loopback broker routes", () => {
                   account: name,
                   scopes: [],
                   tools: adapter!.tools("c1"),
+                  receiveEvents: () => Effect.never,
                   callTool: (tool, args) => settled(client.callTool(tool, args)),
                 },
               ],

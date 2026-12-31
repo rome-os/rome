@@ -43,6 +43,7 @@ import {
   effectiveChatRules,
 } from "../chat-settings/rules.js";
 import { chatRules, chatSettingsWake, type WakeMessage } from "../participation/wake-gate/index.js";
+import { heldAccount } from "../connections/test-fixtures.js";
 
 /**
  * Registers what boot registers: the built-in kinds, then each kind the wiring
@@ -201,7 +202,7 @@ describe("registerBuiltinConnections", () => {
       expiresAt: new Date(0),
     };
     const renew = (kind: string) =>
-      Effect.runPromise(accessOf(registered.get(kind)!).renewAccess(expired, undefined));
+      Effect.runPromise(accessOf(registered.get(kind)!).renewAccess(heldAccount(expired)));
     await expect(renew("github")).rejects.toBeInstanceOf(CredentialRejected);
     expect(fetchMock).not.toHaveBeenCalled();
     for (const provider of ["google", "shopify"]) {

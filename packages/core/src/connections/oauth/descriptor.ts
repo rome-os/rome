@@ -147,11 +147,6 @@ export function makeOAuthProviderDescriptor(
     serviceId: kind.serviceId,
     agentSummary: kind.agentSummary,
     needsRomeCloud: true,
-    adapter: kind.adapter(
-      { requestAccess: setup, renewAccess: (_address, credential) => renew(credential) },
-      posted,
-      gatewayUrl,
-    ),
-    address: kind.address,
+    adapter: kind.adapter({ requestAccess: setup, renewAccess: renew }, posted, gatewayUrl),
   };
 }

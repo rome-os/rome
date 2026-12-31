@@ -8,7 +8,7 @@ import { GroupActors } from "./actor/group-actor.js";
 import { disconnectOperation } from "./actor/disconnect-operation.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
 import { actOf } from "./actor/act.js";
-import { accessOf, addressOf } from "./access.js";
+import { accessOf } from "./access.js";
 import { type MailReader, pullFrom } from "./mail-reader.js";
 import type { Pull } from "./pull.js";
 import type { ServiceClient } from "./service-adapter.js";
@@ -62,8 +62,8 @@ import type {
   MailboxContents,
   MailboxDelivery,
   Account,
+  Held,
   RuntimeKit,
-  SecretRecord,
 } from "./types.js";
 import type {
   AccountStatus,
@@ -84,13 +84,6 @@ const KIND_OF: Record<Capability, CapabilityKind> = {
 export type SetupAdmission =
   | { admitted: true }
   | { admitted: false; why: "gone" | "disconnecting" | "stuck" | "held" };
-
-/** What a connection holds of its account. */
-export interface HeldGrant {
-  readonly connectionId: ConnectionId;
-  readonly material: SecretRecord;
-  readonly account?: Account;
-}
 
 /** How {@link ConnectionRegistry.giveGrant} writes. */
 export interface GiveGrantOptions {
@@ -220,6 +213,8 @@ interface Contracts {
   /** How Rome talks on the kind's accounts. Absent for a kind with no chats. */
   readonly messaging?: MessagingAdapter;
   readonly mailReader?: MailReader;
+  /** The address the person gave for an account, for a kind they added. */
+  readonly addressOf?: (id: ConnectionId) => string | undefined;
 }
 
 /** How long a disconnect's operation waits for the transports' drain. It runs
@@ -447,18 +442,26 @@ export class ConnectionRegistry {
     return this.all().filter((c) => c.connectionKind === connectionKind);
   }
 
-  /** What each connection of a kind holds, broken ones and ones being
-   *  disconnected included, for a kind that shares something between its
-   *  accounts. */
-  async grantsOf(connectionKind: string): Promise<HeldGrant[]> {
-    const held: HeldGrant[] = [];
-    for (const { id } of this.find(connectionKind)) {
-      const grant = await this.store.grantOf(id);
-      if (!grant?.credential) continue;
-      const { material } = fromPersisted(grant.credential);
-      held.push({ connectionId: id, material, account: grant.account });
-    }
-    return held;
+  /** The accounts of a kind, broken ones and ones being disconnected included, for a
+   *  kind that shares something between them. */
+  async heldOf(connectionKind: string): Promise<Held[]> {
+    const conns = this.find(connectionKind) as ConnectionImpl[];
+    const held = await Promise.all(conns.map((conn) => conn.held()));
+    return held.filter((each) => each !== null);
+  }
+
+  /** `ServiceClient.followEvents` of the account of `id` as a broken one, which asks the
+   *  service nothing. */
+  receiveEvents(
+    id: ConnectionId,
+    ask: Parameters<ServiceClient["followEvents"]>[0],
+  ): ReturnType<ServiceClient["followEvents"]> {
+    return Effect.gen({ self: this }, function* () {
+      const conn = this.connections.get(id);
+      const held = yield* Effect.promise(async () => conn?.held() ?? null);
+      if (!conn || !held) return yield* Effect.never;
+      return yield* conn.followOnce({ ...held, broken: true })(ask);
+    });
   }
 
   /** Stop every live capability instance across every connection WITHOUT
@@ -1029,15 +1032,17 @@ class ConnectionImpl implements Connection {
   readonly descriptor: ConnectionDescriptor;
   readonly mail?: Connection["mail"];
   private readonly messaging: MessagingAdapter | undefined;
+  private readonly address: () => string | undefined;
 
   constructor(
     /** What this connection is apart from its grant, as it is kept. */
     readonly record: ConnectionRecord,
-    { descriptor, messaging, mailReader }: RegisteredDescriptor,
+    { descriptor, messaging, mailReader, addressOf }: RegisteredDescriptor,
     private readonly registry: ConnectionRegistry,
   ) {
     this.descriptor = descriptor;
     this.messaging = messaging;
+    this.address = () => addressOf?.(record.id);
     if (mailReader) this.mail = { open: () => this.openMail(mailReader) };
     this.id = record.id;
     this.connectionKind = record.connectionKind;
@@ -1072,6 +1077,48 @@ class ConnectionImpl implements Connection {
   }
   private get log(): Logger {
     return this.registry.getLogger();
+  }
+
+  get host(): string | undefined {
+    const address = this.address();
+    return address && new URL(address).host;
+  }
+
+  /** The account, as its service is handed it with `credential`. */
+  private heldWith(
+    credential: Credential,
+    { account, noSignIn }: Pick<GrantValue, "account" | "noSignIn"> = this,
+  ): Held {
+    const address = this.address();
+    return {
+      connection: this.id,
+      credential,
+      account: account ?? {
+        id: null,
+        name: this.descriptor.label ?? this.connectionKind,
+      },
+      ...(noSignIn && { noSignIn }),
+      broken: this.machine.phase === "broken",
+      ...(address && { address }),
+    };
+  }
+
+  /** The account as it is kept, or null when there is nothing to reach it with. */
+  async held(): Promise<Held | null> {
+    const grant = await this.store.grantOf(this.id);
+    return grant?.credential ? this.heldWith(fromPersisted(grant.credential), grant) : null;
+  }
+
+  /** `followEvents` on a client of its own, which ends with it. */
+  followOnce(account: Held): ServiceClient["followEvents"] {
+    const { adapter } = this.descriptor;
+    if (!adapter) return () => Effect.never;
+    return (ask) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => adapter.createClient(account)),
+        (client) => client.followEvents(ask),
+        (client) => client.close,
+      );
   }
 
   /** Where the grant is. */
@@ -1250,7 +1297,7 @@ class ConnectionImpl implements Connection {
         this.connectionKind,
         Effect.flatMap(
           renewal(
-            () => access.renewAccess(cred, this.account),
+            () => access.renewAccess(this.heldWith(cred)),
             this.registry.getBackoff().baseMs,
             () => this.machine.renewal === ticket,
           ),
@@ -1373,9 +1420,8 @@ class ConnectionImpl implements Connection {
     const ended = Effect.andThen(drained, this.endEvents());
     if (!revokeAccess) return Effect.as(ended, null);
     const takeBack = Effect.gen({ self: this }, function* () {
-      const held = yield* Effect.promise(() => this.store.grantOf(this.id));
-      if (!held?.credential) return;
-      yield* revokeAccess(fromPersisted(held.credential), held.account);
+      const held = yield* Effect.promise(() => this.held());
+      if (held) yield* revokeAccess(held);
     });
     return Effect.andThen(
       ended,
@@ -1391,21 +1437,10 @@ class ConnectionImpl implements Connection {
   /** Has the service send no more events, while there is still a credential to ask it with. */
   private endEvents(): Effect.Effect<void> {
     const end = this.registry.endEvents;
-    const { descriptor } = this;
-    if (!end || !descriptor.adapter) return Effect.void;
-    const { adapter } = descriptor;
+    if (!end || !this.descriptor.adapter) return Effect.void;
     return Effect.gen({ self: this }, function* () {
-      const held = yield* Effect.promise(() => this.store.grantOf(this.id));
-      if (!held?.credential) return;
-      const credential = fromPersisted(held.credential);
-      const address = addressOf(descriptor, held.account);
-      yield* end(this.id, (ask) =>
-        Effect.acquireUseRelease(
-          Effect.sync(() => adapter.createClient(address, credential, this.id)),
-          (client) => client.followEvents(ask),
-          (client) => client.close,
-        ),
-      );
+      const held = yield* Effect.promise(() => this.held());
+      if (held) yield* end(this.id, this.followOnce(held));
     }).pipe(
       Effect.timeoutOption(END_EVENTS_LIMIT_MS),
       Effect.catchCause((cause) =>
@@ -1577,8 +1612,7 @@ class ConnectionImpl implements Connection {
     const { descriptor } = this;
     if (kind === "messaging") return this.messaging!.createClient(credential, kit);
     if (!descriptor.adapter) throw new Error(`${descriptor.connectionKind} has no service.`);
-    const address = addressOf(descriptor, this.account);
-    return descriptor.adapter.createClient(address, credential, this.id);
+    return descriptor.adapter.createClient(this.heldWith(credential));
   }
 
   /** Hands `msg` to whoever receives for every connection. Settles once it is

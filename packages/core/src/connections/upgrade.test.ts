@@ -115,9 +115,10 @@ it("asks an added service at each account's address with its key", async () => {
     const adapter = remoteMcp(its);
     return {
       ...adapter,
-      createClient(address, credential, id) {
-        asked[id] = { address, key: credential.material.accessToken };
-        return adapter.createClient(address, credential, id);
+      createClient(account) {
+        const { connection, address, credential } = account;
+        asked[connection] = { address, key: credential.material.accessToken };
+        return adapter.createClient(account);
       },
     };
   });

@@ -115,14 +115,14 @@ describe("several LinkedIn accounts", () => {
     /** Each connection's account, and the account its browser is signed in to. */
     const accounts = async () =>
       Object.fromEntries(
-        (await registry.grantsOf("linkedin")).map(({ material, account }) => [
+        (await registry.heldOf("linkedin")).map(({ credential: { material }, account }) => [
           account?.displayName,
           fake.signedIn.get(material.browser ?? null)?.name,
         ]),
       );
     const idOf = async (name: string) =>
-      (await registry.grantsOf("linkedin")).find(({ account }) => account?.displayName === name)!
-        .connectionId;
+      (await registry.heldOf("linkedin")).find(({ account }) => account?.displayName === name)!
+        .connection;
     return { ...fake, connect, accounts, idOf };
   }
 

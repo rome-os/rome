@@ -65,10 +65,10 @@ const ENDED: ReadonlySet<string> = new Set([
   OAuthErrorCode.UnauthorizedClient,
 ]);
 
-export const renewAccess: ServiceAdapter["renewAccess"] = (_address, credential) => {
+export const renewAccess: ServiceAdapter["renewAccess"] = ({ credential }) => {
   const { refreshToken, issuer, clientId, clientSecret, clientAuthMethod, resource } =
     credential.material;
-  if (!refreshToken || !issuer || !clientId) return guardianOnly(credential);
+  if (!refreshToken || !issuer || !clientId) return guardianOnly();
   const client: OAuthClientInformationMixed = {
     client_id: clientId,
     ...(clientSecret ? { client_secret: clientSecret } : {}),

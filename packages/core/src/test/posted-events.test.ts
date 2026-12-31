@@ -122,7 +122,7 @@ function rome() {
   return {
     forge,
     /** `followEvents` as Connections calls it. */
-    followEvents: process.posted.follow("forge", ID, service),
+    followEvents: process.posted.follow("forge", { connection: ID, broken: false }, service),
     world,
     claims,
     saves: kept.saves,
@@ -139,7 +139,7 @@ function rome() {
       running = Effect.runFork(
         process.posted.follow(
           "forge",
-          ID,
+          { connection: ID, broken: false },
           service,
         )({
           wanted,
@@ -167,11 +167,15 @@ function rome() {
           ? { ...known, events: [] }
           : null;
       const fiber = Effect.runFork(
-        process.posted.follow("forge", "other", {
-          read,
-          sync: () =>
-            Effect.succeed({ data: {}, syncBy: Date.now() + HOUR, events: [], refused: [] }),
-        })({ wanted: [push("a/b")], syncState: null, save: () => Effect.void }),
+        process.posted.follow(
+          "forge",
+          { connection: "other", broken: false },
+          {
+            read,
+            sync: () =>
+              Effect.succeed({ data: {}, syncBy: Date.now() + HOUR, events: [], refused: [] }),
+          },
+        )({ wanted: [push("a/b")], syncState: null, save: () => Effect.void }),
       );
       await settle();
       return () => Effect.runPromise(Fiber.interrupt(fiber));

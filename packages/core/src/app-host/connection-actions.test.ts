@@ -55,6 +55,7 @@ async function bank() {
     account: name,
     scopes: [],
     tools,
+    receiveEvents: () => Effect.never,
     callTool: async (called, args) => {
       calls.push({ on: name, name: called, args });
       if (args.id === "lost") throw new NoAnswer({});

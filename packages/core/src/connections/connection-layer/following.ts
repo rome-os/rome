@@ -358,9 +358,8 @@ export class Following {
 
   /** Takes what comes for `connection` by itself, while it has no sign-in to ask with. */
   #receive(connection: HeldConnection): Effect.Effect<never, CredentialRejected> {
-    const { followWhileBroken } = connection;
-    return this.#take(connection).length > 0 && followWhileBroken
-      ? this.#followWith(followWhileBroken, connection, [])
+    return this.#take(connection).length > 0
+      ? this.#followWith(connection.receiveEvents, connection, [])
       : Effect.never;
   }
 

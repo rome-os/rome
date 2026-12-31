@@ -9,7 +9,7 @@ import { oauthKindOf } from "./oauth/descriptor.js";
 import { oauthDescriptor } from "./oauth/test-descriptor.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { Act } from "./types.js";
-import { acting } from "./test-fixtures.js";
+import { heldAccount, acting } from "./test-fixtures.js";
 
 const HOUR = 3_600_000;
 const credential = {
@@ -84,9 +84,7 @@ beforeEach(() => {
   gmailId = crypto.randomUUID();
   gmailAct = acting(
     oauthDescriptor("google").adapter!.createClient(
-      "https://gmail.googleapis.com",
-      credential,
-      gmailId,
+      heldAccount(credential, { connection: gmailId }),
     ),
   );
   broken = [];

@@ -33,7 +33,7 @@ import {
   isFeishuAuthError,
 } from "./feishu.js";
 import { feishuServiceAdapter } from "./service-adapter.js";
-import { addressOf, type createFeishuRequest } from "./transport.js";
+import type { createFeishuRequest } from "./transport.js";
 import { CredentialRejected } from "../../errors.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
@@ -458,11 +458,9 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
     finishesOn: "web",
     serviceId: "feishu",
     adapter: feishuServiceAdapter(
-      { requestAccess: connect, renewAccess: (_address, credential) => guardianOnly(credential) },
+      { requestAccess: connect, renewAccess: guardianOnly },
       deps.requestAs,
     ),
-    // The adapter goes by the domain in the material where it names one.
-    address: addressOf(undefined),
   };
 }
 

@@ -54,14 +54,13 @@ function harness(
     connectionKind: "fake-docs",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    address: "https://docs.example",
     serviceId: "fake-docs",
     adapter: {
       requestAccess: () => Effect.never,
-      renewAccess: (_address, credential) => Effect.succeed(credential),
+      renewAccess: ({ credential }) => Effect.succeed(credential),
       tools: () => options.operations ?? operations,
       events: () => [],
-      createClient(_address, credential) {
+      createClient({ credential }) {
         const { token } = credential.material;
         if (token === "broken-token") throw new Error("the service failed to open");
         return {

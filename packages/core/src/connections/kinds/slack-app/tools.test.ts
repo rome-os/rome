@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
-import { driven, fakeKit } from "../../test-fixtures.js";
+import { heldAccount, driven, fakeKit } from "../../test-fixtures.js";
 import { CredentialRejected } from "../../errors.js";
 import { NoAnswer } from "../../service-adapter.js";
 import { makeSlackAppDescriptor, REAPPROVE_FOR_GATEWAY, slackAppMessaging } from "./descriptor.js";
@@ -42,11 +42,7 @@ function open(
     cloud: fakeSlackCloud([]),
     depositUrl: async () => null,
   });
-  const client = adapter!.createClient(
-    "https://slack.com/api",
-    { material, expiresAt: "never" },
-    "c1",
-  );
+  const client = adapter!.createClient(heldAccount({ material, expiresAt: "never" }));
   return { asked, client };
 }
 
@@ -407,7 +403,7 @@ describe("reads of Slack, which allows a workspace one a minute", () => {
       expiresAt: "never" as const,
     });
     const client = (teamId: string) =>
-      descriptor.adapter!.createClient("https://slack.com/api", credential(teamId), "c1");
+      descriptor.adapter!.createClient(heldAccount(credential(teamId)));
     const talker = driven(messaging.createClient(credential("T_A"), fakeKit().kit))!;
     return {
       reads,

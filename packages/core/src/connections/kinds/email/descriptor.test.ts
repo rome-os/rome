@@ -11,7 +11,7 @@
 
 import { accessOf } from "../../access.js";
 import { Effect } from "effect";
-import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
+import { heldAccount, fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChannelMessage } from "@rome-os/app-runtime";
 import { chatAttachmentDirectory } from "../../inbound/attachment-files.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
@@ -166,7 +166,7 @@ describe("email descriptor shape", () => {
   it("renew() always refuses", async () => {
     const desc = makeEmailDescriptor(makeDeps(makeProvider()));
     await expect(
-      Effect.runPromise(accessOf(desc).renewAccess(validCred(), undefined)),
+      Effect.runPromise(accessOf(desc).renewAccess(heldAccount(validCred()))),
     ).rejects.toBeInstanceOf(CredentialRejected);
   });
 });

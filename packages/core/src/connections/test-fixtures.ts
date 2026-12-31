@@ -35,6 +35,7 @@ import type {
   MailboxRead,
   OutgoingMessage,
   ProfileRecord,
+  Held,
   RuntimeKit,
   SecretRecord,
 } from "./types.js";
@@ -332,14 +333,23 @@ export function makeFakeActorFactory(): FakeActorFactory {
   };
 }
 
+/** An account as Rome hands it to its service. */
+export const heldAccount = (credential: Credential, over: Partial<Held> = {}): Held => ({
+  connection: "c1",
+  credential,
+  account: { id: null, name: "Account" },
+  broken: false,
+  ...over,
+});
+
 // A kind's calls, faked by a promise
 
 /** The renewal of a platform that answers as `answer` does: a rejection with
  *  `CredentialRejected` refuses, any other gives no answer. */
 export function renewsWith(answer: (cred: Credential) => Promise<Credential>): AuthScheme["renew"] {
-  return (cred) =>
+  return ({ credential }) =>
     Effect.tryPromise({
-      try: () => answer(cred),
+      try: () => answer(credential),
       catch: (error) =>
         error instanceof CredentialRejected
           ? error
@@ -350,11 +360,11 @@ export function renewsWith(answer: (cred: Credential) => Promise<Credential>): A
 /** The disconnect operation of a platform that lets go once `answer`
  *  resolves. */
 export function takesBackWith(
-  answer: (grant: { material: SecretRecord }, signal: AbortSignal) => Promise<void>,
+  answer: (credential: Pick<Credential, "material">, signal: AbortSignal) => Promise<void>,
 ): NonNullable<ConnectionDescriptor["onDisconnect"]> {
-  return (grant) =>
+  return ({ credential }) =>
     Effect.tryPromise({
-      try: (signal) => answer(grant, signal),
+      try: (signal) => answer({ material: credential.material }, signal),
       catch: (error) => new NotTakenBack({ message: messageOf(error) }),
     });
 }
@@ -390,9 +400,9 @@ export function makeFakeRenewableScheme(opts?: { successCount?: number }): FakeR
       successCount = n;
     },
 
-    renew: (cred) =>
+    renew: () =>
       Effect.suspend(() => {
-        if (successCount <= 0) return guardianOnly(cred);
+        if (successCount <= 0) return guardianOnly();
         successCount--;
         const material: SecretRecord = { token: `renewed-${materialHistory.length}` };
         materialHistory.push(material);
@@ -530,18 +540,14 @@ export function makePasteTalk(
 export const fakeService = (
   actors: Pick<FakeActorFactory, "build">,
   scheme: AuthScheme,
-): Pick<
-  Extract<ConnectionDescriptor, { adapter: ServiceAdapter }>,
-  "adapter" | "serviceId" | "address"
-> => ({
+): Pick<Extract<ConnectionDescriptor, { adapter: ServiceAdapter }>, "adapter" | "serviceId"> => ({
   serviceId: "fake-service",
-  address: "https://service.example",
   adapter: {
     requestAccess: scheme.setup ?? (() => Effect.die("no setup")),
-    renewAccess: (_address, credential) => scheme.renew(credential),
+    renewAccess: (account) => scheme.renew(account),
     tools: () => [],
     events: () => [],
-    createClient: (_address, credential) => actors.build(credential),
+    createClient: ({ credential }) => actors.build(credential),
   },
 });
 

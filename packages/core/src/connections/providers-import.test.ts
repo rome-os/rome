@@ -22,6 +22,7 @@ import {
   credentialFromBundle,
   importProviderBundle,
 } from "./providers-import.js";
+import { heldAccount } from "./test-fixtures.js";
 import { oauthKindOf } from "./oauth/descriptor.js";
 
 // A fresh drizzle-backed connections repository per test;
@@ -305,8 +306,14 @@ describe("which Notion account signed in", () => {
   ])("knows an account by %s before one that only has the same name", async (_by, id, material) => {
     const name = "Acme (yu@acme.com)";
     const held = async () => [
-      { connectionId: "first", material: {}, account: { id: "bot-1", name } },
-      { connectionId: "second", material, account: { id, name } },
+      heldAccount(
+        { material: {}, expiresAt: "never" },
+        { connection: "first", account: { id: "bot-1", name } },
+      ),
+      heldAccount(
+        { material, expiresAt: "never" },
+        { connection: "second", account: { id, name } },
+      ),
     ];
     const person = { subject: "bot-2", login: "Acme", ...PERSON };
     const access = await accessFromBundle("notion", answer("w-2", "u-1", "bot-2"), person, held);
@@ -318,7 +325,10 @@ describe("which Notion account signed in", () => {
     ["Notion gives no id", "Acme", {}, "Acme (yu@acme.com)"],
   ])("does not know an account by its name when %s", async (_case, login, ids, name) => {
     const held = async () => [
-      { connectionId: "first", material: {}, account: { id: "bot-1", name } },
+      heldAccount(
+        { material: {}, expiresAt: "never" },
+        { connection: "first", account: { id: "bot-1", name } },
+      ),
     ];
     const person = { ...ids, login, ...PERSON };
     const access = accessFromBundle("notion", { accessToken: "t" }, person, held);

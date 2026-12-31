@@ -4,7 +4,7 @@ import type { MailReader } from "../mail-reader.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
 import { GMAIL_ADDRESS, GMAIL_READ_SCOPE, Mailbox } from "./api.js";
-import { gmailMail, readGmailRequest } from "./events.js";
+import { gmailMail } from "./events.js";
 import { gmailPull } from "./pull.js";
 import { gmailTools } from "./tools.js";
 
@@ -17,12 +17,11 @@ export const gmail = (
   ...access,
   tools: () => gmailTools,
   events: () => [newMessageOf("Gmail")],
-  followWhileBroken: (connectionId) => posted.followWhileBroken(connectionId, readGmailRequest),
-  createClient(address, credential, connectionId) {
-    const mailbox = new Mailbox(address, credential, connectionId);
+  createClient(account) {
+    const mailbox = new Mailbox(GMAIL_ADDRESS, account.credential, account.connection);
     return {
       callTool: callerOf(gmailTools, mailbox),
-      followEvents: posted.follow("gmail", connectionId, newMail(gmailMail(mailbox, gatewayUrl))),
+      followEvents: posted.follow("gmail", account, newMail(gmailMail(mailbox, gatewayUrl))),
       close: mailbox.close,
     };
   },
