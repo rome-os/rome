@@ -870,7 +870,8 @@ async function main() {
     setImmediate(() => {
       const descriptor = connectionRegistry.getDescriptor(connectionKind);
       if (!connectionIntros || !descriptor) return;
-      if (!descriptor.autoFollow && !descriptor.intro && !origin?.chatId) return;
+      const mail = MAILBOXES.some(({ kind }) => kind === connectionKind);
+      if (!mail && !origin?.chatId) return;
       // Both GitHub kinds go by GitHub, as on the Connections page.
       const label = isOAuthProvider(connectionKind)
         ? connectCardLabel(connectionKind)
@@ -884,8 +885,7 @@ async function main() {
           ? `${reaches.platform}:${reaches.accountId}`
           : `${connectionKind}:${connectionId}`,
         connectionId,
-        ...(descriptor.autoFollow ? { autoFollow: descriptor.autoFollow } : {}),
-        ...(descriptor.intro ? { intro: descriptor.intro } : {}),
+        ...(mail ? { mail } : {}),
         ...(origin?.owner ? { owner: origin.owner } : {}),
         ...(origin?.chatId ? { fromChat: origin.chatId } : {}),
         ...(reconnected ? { reconnected: true } : {}),

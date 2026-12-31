@@ -12,7 +12,6 @@ import type {
   OutgoingMessage,
   Attachment,
 } from "@rome-os/app-runtime";
-import type { AutoFollow, ConnectionIntro } from "./intro.js";
 import type { Community, FinishesOn } from "@rome/api-types/connection-kinds";
 import type { Effect, Scope } from "effect";
 import type {
@@ -387,7 +386,7 @@ interface KindDeclaration {
   label?: string;
   /** One sentence or two in English for agents, on the kind's line of the
    *  `<connections>` header, connected or not: what Rome can do with it and what
-   *  it cannot. The words people read are `about` and `intro`. */
+   *  it cannot. The words people read are its `about`. */
   agentSummary: string;
   /** The name of the connection's one grant: the key the dashboard, the setup
    *  routes and the ledger know it by. */
@@ -463,9 +462,6 @@ interface KindDeclaration {
    *  `signedIn`, is the same account all the same. For a kind that came to read
    *  the id from something else, so an account connected before is known again. */
   knowsAgain?(recorded: ProfileRecord, signedIn: ProfileRecord): boolean;
-  /** What Rome follows for the person by itself once they connect a new
-   *  account of the kind, such as Gmail's new mail. */
-  autoFollow?: AutoFollow;
   /** @deprecated The names the service's tools had while one connection of a
    *  kind was assumed, each with the call it is now. Routines saved under them
    *  are rewritten at boot (connection-layer/old-calls.ts). */
@@ -474,9 +470,6 @@ interface KindDeclaration {
    *  such as two bots of one name. Unique within the service. Absent, it is the
    *  name the profile shows. */
   accountText?(record: ProfileRecord): string | undefined;
-  /** What Rome says once an account of the kind is connected. Absent, it says
-   *  nothing. Vocabulary: docs/design/connections.md#intro. */
-  intro?: ConnectionIntro;
   capabilities: Partial<{
     messaging: MessagingAdapter;
     actor: {
