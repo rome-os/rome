@@ -26,9 +26,6 @@ export interface ServiceAdapter {
   tools(connectionId: string): readonly ServiceTool[];
   /** What can happen at the service. */
   events(): readonly ServiceEventType[];
-  /** Whether an event with this `data` comes from the part of the account that `args` names,
-   *  such as from that repository. Absent where the events take no arguments. */
-  isOf?(data: Readonly<Record<string, unknown>>, args: EventSource["args"]): boolean;
   /** A client that uses `credential` until it is closed. `connectionId` tells the
    *  connections of one service apart where the service itself has to, such as in
    *  the URL it posts events to. */
@@ -113,6 +110,9 @@ export interface ServiceEventType {
   description: string;
   /** Of `EventSource.args`. */
   inputSchema: Record<string, unknown>;
+  /** Whether an event with this `data` comes from the part of the account that `args` names,
+   *  such as from that repository. Absent for an event that takes no arguments. */
+  isOf?(data: Readonly<Record<string, unknown>>, args: EventSource["args"]): boolean;
 }
 
 /** Where events come from. Named as a tool call is: `event` beside `args`. */

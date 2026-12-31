@@ -82,7 +82,6 @@ export function heldConnections(
             label: labelOf(descriptor),
             kind,
             events: descriptor.adapter.events(),
-            isOf: descriptor.adapter.isOf,
           },
         ];
       }),

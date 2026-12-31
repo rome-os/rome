@@ -180,8 +180,6 @@ export interface HeldConnections {
     label: string;
     kind: string;
     events: readonly ServiceEventType[];
-    /** See `ServiceAdapter.isOf`. */
-    isOf?: ServiceAdapter["isOf"];
   }[];
   /** The host of `service` when it is one the person added, connected or not. */
   addedAt?(service: string): string | undefined;
@@ -421,8 +419,11 @@ export class RomeConnections implements Connections, StoredSubscriptions {
     if (Result.isFailure(asked) || typeof data.account !== "string") return false;
     const { kind, account } = asked.success;
     if (!sameAccount(account, data.account)) return false;
-    const isOf = this.deps.held.services().find((each) => each.kind === kind)?.isOf;
-    return isOf?.(data, source.args) ?? true;
+    const type = this.deps.held
+      .services()
+      .find((each) => each.kind === kind)
+      ?.events.find(({ name }) => name === source.event);
+    return type?.isOf?.(data, source.args) ?? true;
   }
 
   /** Fails when the account's service has no such event, or not with these `args`. */
