@@ -442,22 +442,22 @@ function dataOf({ structuredContent, isError }: ToolResult): unknown {
 
 export function appAccessibleOperations(
   registry: Pick<ConnectionRegistry, "getDescriptor">,
-  connection: Pick<Connection, "id" | "connectionKind">,
+  connection: Pick<Connection, "connectionKind" | "tools">,
 ): AppConnectionBrokerResult<readonly OperationDescriptor[]> {
   const descriptor = registry.getDescriptor(connection.connectionKind);
   if (!descriptor?.adapter) {
     return failure("capability_unavailable", "This connection cannot act.");
   }
-  const declared: readonly OperationDescriptor[] = descriptor.adapter
-    .tools(connection.id)
-    .map(({ rome, description = "", ...tool }) => ({
+  const declared: readonly OperationDescriptor[] = connection.tools.map(
+    ({ rome, description = "", ...tool }) => ({
       ...tool,
       // On this path an app names a tool with its service, as `docs.pages.read`.
       // It goes with the path, in milestone 5 of rome-os/rome#4034.
       name: `${descriptor.serviceId}.${tool.name}`,
       description,
       appAccess: rome?.appAccess,
-    }));
+    }),
+  );
   const operations = declared.filter((operation) => operation.appAccess !== undefined);
   if (operations.length === 0) {
     return failure("capability_unavailable", "This connection offers Apps no operations.");

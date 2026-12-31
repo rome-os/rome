@@ -33,7 +33,7 @@ const forge: ConnectionDescriptor = {
     requestAccess: () => Effect.never,
     renewAccess: ({ credential }) => Effect.succeed(credential),
     revokeAccess: () => Effect.void,
-    tools: () => [],
+    tools: [],
     events: () => [],
     createClient: () => ({
       callTool: () => Effect.die("not called"),

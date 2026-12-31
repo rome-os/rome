@@ -44,7 +44,7 @@ describe("GitHub call", () => {
   });
 
   it("keeps out of records a webhook's secret in its body and a token in its headers", () => {
-    const [{ rome }] = adapter.tools("c1");
+    const [{ rome }] = adapter.tools!;
     const action = { config: { secretArgs: rome?.secretArgs } } as never;
     const args = {
       path: "/repos/o/r/hooks",

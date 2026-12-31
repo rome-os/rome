@@ -16,9 +16,9 @@ export interface ServiceAdapter {
   renewAccess(account: Held): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
   /** Has the service end the access. Absent where Rome cannot. */
   revokeAccess?(account: Held): Effect.Effect<void, NotTakenBack>;
-  /** What a connection can do, known also while it needs a new sign-in. The
-   *  connections of one service differ only where the service gives its tools itself. */
-  tools(connectionId: string): readonly ServiceTool[];
+  /** What Rome can do there. A service whose accounts differ in it leaves this out, and its
+   *  client has `listTools`. */
+  readonly tools?: readonly ServiceTool[];
   /** What can happen at the service. */
   events(): readonly ServiceEventType[];
   /** A client for the account's calls and events, until it is closed. A renewed credential
@@ -33,8 +33,8 @@ export interface ServiceClient {
     name: string,
     args: Record<string, unknown>,
   ): Effect.Effect<ToolResult, CredentialRejected | NoAnswer>;
-  /** Reads what the connection can do now. Only a service that changes its
-   *  tools by itself has it: `ServiceAdapter.tools()` then answers the list last read. */
+  /** Reads what the connection can do now, for a service that leaves out
+   *  `ServiceAdapter.tools`. */
   listTools?(): Effect.Effect<readonly ServiceTool[], CredentialRejected | NoAnswer>;
   /** Follows `wanted` until it is interrupted, and hands over what happens
    *  through `save`. How the service tells of it, when a subscription at the

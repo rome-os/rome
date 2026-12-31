@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import { feishuMessaging, type FeishuDescriptorDeps } from "./kinds/feishu/descriptor.js";
 import { ownAccountNames, ownAccountsShown } from "./own-account-name.js";
-import { fakeKit } from "./test-fixtures.js";
+import { fakeKit, heldAccount } from "./test-fixtures.js";
 import type { Account, Connection, ProfileDisplay } from "./types.js";
 
 function registry(
@@ -43,8 +43,14 @@ describe("ownAccountNames", () => {
       feishuMessaging({
         createChannel: () => ({}),
       } as unknown as FeishuDescriptorDeps).createClient(
-        { material: { appId: "cli_a1b2", appSecret: "s", domain: "feishu" }, expiresAt: "never" },
-        fakeKit({ account }).kit,
+        heldAccount(
+          {
+            material: { appId: "cli_a1b2", appSecret: "s", domain: "feishu" },
+            expiresAt: "never",
+          },
+          { account },
+        ),
+        fakeKit().kit,
       );
     expect(
       clientOf({

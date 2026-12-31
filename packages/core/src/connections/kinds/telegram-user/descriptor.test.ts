@@ -129,7 +129,7 @@ function buildTalker(deps: Parameters<typeof makeTelegramUserDescriptor>[0] = {}
   start: () => void;
 } {
   const messaging = telegramUserMessaging(deps);
-  const talker = driven(messaging.createClient(validCred(), fakeKit().kit));
+  const talker = driven(messaging.createClient(heldAccount(validCred()), fakeKit().kit));
   const faults: ReceiveFault[] = [];
   return {
     talker,
@@ -203,7 +203,7 @@ describe("telegram_user descriptor shape", () => {
 describe("telegram_user inbound delivery", () => {
   it("delivers the transport's ChannelMessage as it is, field for field", async () => {
     const messaging = telegramUserMessaging();
-    const talker = driven(messaging.createClient(validCred(), fakeKit().kit));
+    const talker = driven(messaging.createClient(heldAccount(validCred()), fakeKit().kit));
     const delivered: unknown[] = [];
     talker.start(
       (msg) => void delivered.push(msg),

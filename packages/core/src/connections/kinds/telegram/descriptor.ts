@@ -157,7 +157,7 @@ export function telegramMessaging(
     // delivers, and only the session reset is the guardian's to set.
     chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     features: ["attachments", "directChats"],
-    createClient(cred) {
+    createClient({ credential: cred }) {
       const token = cred.material as { token: string };
       const adapter = new TelegramAdapter({ botToken: token.token }, createBot);
 

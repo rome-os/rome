@@ -94,7 +94,7 @@ export const shopify = (
   access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
 ): ServiceAdapter => ({
   ...access,
-  tools: () => tools,
+  tools,
   events: () => [],
   createClient: ({ account, credential }) => ({
     callTool: callerOf(tools, {

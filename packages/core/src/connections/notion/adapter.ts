@@ -19,7 +19,7 @@ export const notion = (
       const { lasting } = account.credential.material;
       return lasting ? { ...renewed, material: { ...renewed.material, lasting } } : renewed;
     }),
-  tools: () => tools,
+  tools,
   events: () => [],
   createClient: ({ credential }) => {
     const workspace: Workspace = {

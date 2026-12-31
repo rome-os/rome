@@ -880,7 +880,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     registry.register(descriptor, {
       messaging: uncheckedAdapter({
         features: [],
-        createClient: (cred) => talkerFactory.build(cred),
+        createClient: ({ credential: cred }) => talkerFactory.build(cred),
       }),
     });
     const conn = await registry.connect("fake-session-svc");
@@ -975,7 +975,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     registry.register(makeSessionDescriptor(guardianOnly), {
       messaging: uncheckedAdapter({
         features: [],
-        createClient: (cred) => talkerFactory.build(cred),
+        createClient: ({ credential: cred }) => talkerFactory.build(cred),
       }),
     });
     const conn = await registry.connect("fake-session-svc");
@@ -1030,7 +1030,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       {
         messaging: uncheckedAdapter({
           features: [],
-          createClient: (cred) => talkerFactory.build(cred),
+          createClient: ({ credential: cred }) => talkerFactory.build(cred),
         }),
       },
     );

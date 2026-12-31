@@ -262,7 +262,7 @@ function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
         ),
       );
     }),
-    tools: () => slackTools,
+    tools: slackTools,
     events: () => [],
     createClient({ credential }) {
       const material = materialOf(credential.material);
@@ -322,7 +322,7 @@ export function slackAppMessaging(deps: SlackAppDescriptorDeps): MessagingAdapte
     // An official app offers no chat rules: every chat runs at the defaults.
     chatRules: { offers: [] },
     features: ["reactions", "history", "chats", "directChats", "privateReplies"],
-    createClient(cred, kit) {
+    createClient({ connection, credential: cred }, kit) {
       const material = materialOf(cred.material);
       if (!material) {
         const refused = () => Effect.fail(needsApproval());
@@ -466,7 +466,7 @@ export function slackAppMessaging(deps: SlackAppDescriptorDeps): MessagingAdapte
               const page = yield* promised(() => adapter.channels(input));
               return {
                 conversations: page.items.map((channel) => ({
-                  ref: { connectionId: kit.connectionId, chatId: channel.id as ChatId },
+                  ref: { connectionId: connection, chatId: channel.id as ChatId },
                   connectionKind: SLACK_APP_KIND,
                   service: SLACK_APP_KIND,
                   kind: "channel" as const,

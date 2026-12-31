@@ -203,9 +203,9 @@ function keepingKits() {
   const fx = makePasteTalk();
   const messaging: MessagingAdapter = {
     ...fx.messaging,
-    createClient(cred, kit) {
+    createClient(account, kit) {
       kits.push(kit);
-      return fx.messaging.createClient(cred, kit);
+      return fx.messaging.createClient(account, kit);
     },
   };
   return { ...fx, messaging, kits };
@@ -264,7 +264,7 @@ describe("Scenario 13 — a capability's own state", () => {
       registry.register(descriptor, {
         messaging: uncheckedAdapter({
           features: [],
-          createClient(cred, kit) {
+          createClient({ credential: cred }, kit) {
             kits.push(kit);
             return makeFakeTalker(cred);
           },
@@ -682,7 +682,7 @@ describe("disconnect takes back access at the platform", () => {
         {
           messaging: uncheckedAdapter({
             features: [],
-            createClient: (cred) => makeFakeTalker(cred),
+            createClient: ({ credential: cred }) => makeFakeTalker(cred),
           }),
         },
       );
@@ -719,7 +719,7 @@ describe("disconnect takes back access at the platform", () => {
         {
           messaging: uncheckedAdapter({
             features: [],
-            createClient: (cred) => {
+            createClient: ({ credential: cred }) => {
               builds++;
               return makeFakeTalker(cred);
             },
@@ -848,7 +848,7 @@ describe("disconnect takes back access at the platform", () => {
       {
         messaging: uncheckedAdapter({
           features: [],
-          createClient(cred) {
+          createClient({ credential: cred }) {
             talker = makeFakeTalker(cred);
             return talker;
           },
@@ -895,7 +895,7 @@ describe("disconnect takes back access at the platform", () => {
       {
         messaging: uncheckedAdapter({
           features: [],
-          createClient: (cred) =>
+          createClient: ({ credential: cred }) =>
             makeFakeTalker(cred, { stop: async () => void events.push("stopped") }),
         }),
       },
@@ -929,7 +929,7 @@ describe("disconnect takes back access at the platform", () => {
       {
         messaging: uncheckedAdapter({
           features: [],
-          createClient(cred) {
+          createClient({ credential: cred }) {
             builds++;
             return makeFakeTalker(cred);
           },
@@ -991,7 +991,7 @@ describe("disconnect takes back access at the platform", () => {
       {
         messaging: uncheckedAdapter({
           features: [],
-          createClient: (cred) => makeFakeTalker(cred, { stop }),
+          createClient: ({ credential: cred }) => makeFakeTalker(cred, { stop }),
         }),
       },
     );
@@ -1094,7 +1094,8 @@ describe("disconnect takes back access at the platform", () => {
       {
         messaging: uncheckedAdapter({
           features: [],
-          createClient: (cred) => makeFakeTalker(cred, { stop: () => new Promise(() => {}) }),
+          createClient: ({ credential: cred }) =>
+            makeFakeTalker(cred, { stop: () => new Promise(() => {}) }),
         }),
       },
     );

@@ -203,15 +203,15 @@ export function discordMessaging(
     whose: "rome",
     chatRules: DISCORD_CHAT_RULES,
     features: ["working", "attachments", "chats", "history", "directChats", "privateReplies"],
-    createClient(cred, kit) {
+    createClient({ connection, credential: cred }) {
       const token = cred.material as { token: string };
       let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
 
       const adapter = new DiscordAdapter({
         botToken: token.token,
-        connectionId: kit.connectionId,
+        connectionId: connection,
         chatSettings: deps.chatSettings,
-        ...(deps.commandsOf ? { commands: deps.commandsOf(kit.connectionId) } : {}),
+        ...(deps.commandsOf ? { commands: deps.commandsOf(connection) } : {}),
         // Live gateway faults (post-login) route through here; the descriptor
         // maps the adapter's kind onto grant state vs. transport.
         onGatewayFault: ({ kind, cause }) => {
@@ -227,7 +227,7 @@ export function discordMessaging(
         );
       };
 
-      deps.apis?.set(kit.connectionId, async (request) => {
+      deps.apis?.set(connection, async (request) => {
         const result = await adapter.executeApiRequest(request);
         if (result.response?.status !== 401) return result;
         // The adapter has already reported it through onGatewayFault.
@@ -301,7 +301,7 @@ export function discordMessaging(
             return {
               conversations: page.items.map((channel) => ({
                 ref: {
-                  connectionId: kit.connectionId,
+                  connectionId: connection,
                   chatId: channel.id as import("@rome-os/app-runtime").ChatId,
                 },
                 connectionKind: "discord",
@@ -315,7 +315,7 @@ export function discordMessaging(
                 ...(channel.type === "thread" && channel.parentId
                   ? {
                       parent: {
-                        connectionId: kit.connectionId,
+                        connectionId: connection,
                         chatId: channel.parentId as import("@rome-os/app-runtime").ChatId,
                       },
                     }

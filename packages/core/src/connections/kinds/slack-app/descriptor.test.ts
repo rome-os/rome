@@ -259,7 +259,7 @@ describe("the Slack app talker", () => {
     const messaging = messagingWith({ api: fakeApi({ postMessage }), cloud: c });
     const k = fakeKit();
     const talker = driven(
-      messaging.createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
+      messaging.createClient(heldAccount({ material: MATERIAL, expiresAt: "never" }), k.kit),
     );
     const faults: unknown[] = [];
     const heard: string[] = [];
@@ -327,7 +327,7 @@ describe("the Slack app talker", () => {
             claims--;
           };
         },
-      }).createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
+      }).createClient(heldAccount({ material: MATERIAL, expiresAt: "never" }), k.kit),
     );
     talker?.start(
       () => {},
@@ -345,7 +345,10 @@ describe("the Slack app talker", () => {
     });
     const k = fakeKit();
     const talker = driven(
-      messagingWith({ cloud: c }).createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
+      messagingWith({ cloud: c }).createClient(
+        heldAccount({ material: MATERIAL, expiresAt: "never" }),
+        k.kit,
+      ),
     );
     talker?.start(
       () => {},
@@ -367,7 +370,7 @@ describe("the Slack app talker", () => {
   it("says the connection is broken when the Worker no longer holds its workspace for this Rome (R8)", async () => {
     const talker = driven(
       messagingWith({ cloud: cloud({}, [[]]) }).createClient(
-        { material: MATERIAL, expiresAt: "never" },
+        heldAccount({ material: MATERIAL, expiresAt: "never" }),
         fakeKit().kit,
       ),
     );
@@ -397,7 +400,7 @@ describe("the Slack app talker", () => {
           cloud: cloud({
             connect: rs.fn(() => Effect.fail(refusal)),
           }),
-        }).createClient({ material: MATERIAL, expiresAt: "never" }, fakeKit().kit),
+        }).createClient(heldAccount({ material: MATERIAL, expiresAt: "never" }), fakeKit().kit),
       );
       const faults: unknown[] = [];
       talker?.start(
@@ -424,7 +427,7 @@ describe("the Slack app talker", () => {
               }),
             ),
         }),
-      }).createClient({ material: MATERIAL, expiresAt: "never" }, fakeKit().kit),
+      }).createClient(heldAccount({ material: MATERIAL, expiresAt: "never" }), fakeKit().kit),
     );
     const failed = await talker
       ?.send("D1" as never, { text: "hi" } as never)
@@ -441,7 +444,10 @@ describe("the Slack app talker", () => {
     });
     const k = fakeKit();
     const talker = driven(
-      messagingWith({ cloud: c }).createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
+      messagingWith({ cloud: c }).createClient(
+        heldAccount({ material: MATERIAL, expiresAt: "never" }),
+        k.kit,
+      ),
     );
     const faults: unknown[] = [];
     talker?.start(
@@ -461,7 +467,10 @@ describe("the Slack app talker", () => {
     });
     const k = fakeKit({ kept: { depositKey: "key-2" } });
     const talker = driven(
-      messagingWith({ cloud: c }).createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
+      messagingWith({ cloud: c }).createClient(
+        heldAccount({ material: MATERIAL, expiresAt: "never" }),
+        k.kit,
+      ),
     );
     talker?.start(
       () => {},
@@ -484,7 +493,10 @@ describe("the Slack app talker", () => {
     const c = cloud({ connect: rs.fn(() => Effect.never) });
     const k = fakeKit({ kept: { depositKey: "key-2" } });
     const talker = driven(
-      messagingWith({ cloud: c }).createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
+      messagingWith({ cloud: c }).createClient(
+        heldAccount({ material: MATERIAL, expiresAt: "never" }),
+        k.kit,
+      ),
     );
     talker?.start(
       () => {},
@@ -507,7 +519,7 @@ describe("the Slack app talker", () => {
     const connect = rs.fn(() => Effect.succeed({ depositKey: "key-1", workspaces: [WORKSPACE] }));
     const talker = driven(
       messagingWith({ cloud: cloud({ connect }) }).createClient(
-        { material: MATERIAL, expiresAt: "never" },
+        heldAccount({ material: MATERIAL, expiresAt: "never" }),
         fakeKit().kit,
       ),
     );
@@ -525,7 +537,7 @@ describe("the Slack app talker", () => {
     const k = fakeKit();
     const talker = driven(
       messagingWith({ cloud: c }).createClient(
-        {
+        heldAccount({
           material: {
             teamId: "T_A",
             botUserId: "U_BOT",
@@ -535,7 +547,7 @@ describe("the Slack app talker", () => {
             drainKey: "k",
           },
           expiresAt: "never",
-        },
+        }),
         k.kit,
       ),
     );
@@ -560,7 +572,7 @@ describe("the Slack app's channels in chat settings", () => {
   function channelTalker(memberChannels: SlackAppWebApi["memberChannels"]) {
     return driven(
       messagingWith({ api: fakeApi({ memberChannels }) }).createClient(
-        { material: MATERIAL, expiresAt: "never" },
+        heldAccount({ material: MATERIAL, expiresAt: "never" }),
         fakeKit().kit,
       ),
     );
@@ -570,7 +582,7 @@ describe("the Slack app's channels in chat settings", () => {
     const addReaction = rs.fn<SlackAppWebApi["addReaction"]>(() => Effect.void);
     const talker = driven(
       messagingWith({ api: fakeApi({ addReaction }) }).createClient(
-        { material: MATERIAL, expiresAt: "never" },
+        heldAccount({ material: MATERIAL, expiresAt: "never" }),
         fakeKit().kit,
       ),
     );
@@ -596,7 +608,7 @@ describe("the Slack app's channels in chat settings", () => {
         api: fakeApi({
           addReaction: () => Effect.fail(slackRefusal("token_revoked")),
         }),
-      }).createClient({ material: MATERIAL, expiresAt: "never" }, fakeKit().kit),
+      }).createClient(heldAccount({ material: MATERIAL, expiresAt: "never" }), fakeKit().kit),
     );
 
     await expect(talker?.reactions?.add("C_NEWS" as never, "1.0", "👀")).rejects.toBeInstanceOf(
@@ -620,7 +632,7 @@ describe("the Slack app's channels in chat settings", () => {
     expect(all?.conversations.map((each) => each.displayName)).toEqual(["#news", "#ops"]);
     expect(found?.conversations).toEqual([
       {
-        ref: { connectionId: "conn-1", chatId: "C_NEWS" },
+        ref: { connectionId: "c1", chatId: "C_NEWS" },
         connectionKind: "slack_app",
         service: "slack_app",
         kind: "channel",

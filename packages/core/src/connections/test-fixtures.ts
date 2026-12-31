@@ -525,7 +525,7 @@ export function makePasteTalk(
   const messaging = uncheckedAdapter({
     ...(opts?.whose ? { whose: opts.whose } : {}),
     features: opts?.features ?? [],
-    createClient: (cred) => talkerFactory.build(cred),
+    createClient: ({ credential: cred }) => talkerFactory.build(cred),
   });
 
   const validCredential = (): Credential => ({
@@ -545,7 +545,7 @@ export const fakeService = (
   adapter: {
     requestAccess: scheme.setup ?? (() => Effect.die("no setup")),
     renewAccess: (account) => scheme.renew(account),
-    tools: () => [],
+    tools: [],
     events: () => [],
     createClient: ({ credential }) => actors.build(credential),
   },
@@ -586,7 +586,7 @@ export function makeBotAll(): BotAllFixture {
 
   const messaging = uncheckedAdapter({
     features: [],
-    createClient: (cred) => talkerFactory.build(cred),
+    createClient: ({ credential: cred }) => talkerFactory.build(cred),
   });
 
   return { descriptor, messaging, talkerFactory, actorFactory, botScheme, botCredential };
@@ -765,7 +765,6 @@ export function fakeKit({
     );
   return {
     kit: {
-      connectionId: "conn-1",
       privateState: {
         load: Effect.succeed(kept),
         save: (state) => Effect.sync(() => void saved.push(state)),

@@ -173,8 +173,8 @@ describe("GET /connections", () => {
       {
         messaging: {
           ...messaging,
-          createClient: (cred, kit) => ({
-            ...messaging.createClient(cred, kit),
+          createClient: (account, kit) => ({
+            ...messaging.createClient(account, kit),
             status: { neededSettings: () => missing },
           }),
         },
@@ -216,8 +216,8 @@ describe("GET /connections", () => {
       {
         messaging: {
           ...messaging,
-          createClient: (cred, kit) => ({
-            ...messaging.createClient(cred, kit),
+          createClient: (account, kit) => ({
+            ...messaging.createClient(account, kit),
             status: { communities: () => communities },
           }),
         },
@@ -263,11 +263,11 @@ describe("GET /connections", () => {
       {
         messaging: {
           ...messaging,
-          createClient: (cred, kit) => ({
-            ...messaging.createClient(cred, kit),
+          createClient: (account, kit) => ({
+            ...messaging.createClient(account, kit),
             status: {
               settingsToCheck: () => [toCheck],
-              chatLink: () => (kit.account?.handle === "rome_bot" ? chatLink : null),
+              chatLink: () => (account.account.handle === "rome_bot" ? chatLink : null),
             },
           }),
         },

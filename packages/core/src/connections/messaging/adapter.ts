@@ -15,7 +15,7 @@ import type { KindChatRules } from "@rome/api-types/chat-rules";
 import type { Effect, Scope } from "effect";
 import type { CredentialRejected, Disconnected } from "../errors.js";
 import type { Message } from "./message.js";
-import type { CapabilityDegradation, Credential, RuntimeKit } from "../types.js";
+import type { CapabilityDegradation, Held, RuntimeKit } from "../types.js";
 
 declare const checked: unique symbol;
 
@@ -36,9 +36,9 @@ export interface MessagingAdapter {
   /** False when no message of the app reaches Rome, so its channel has no
    *  `inbound` port. */
   readonly receives?: false;
-  /** A client that uses `credential` until it is stopped. A renewed credential
-   *  takes another. */
-  createClient(credential: Credential, kit: RuntimeKit): AnyMessagingClient;
+  /** A client that uses the credential of `account` until it is stopped. A renewed
+   *  credential takes another. */
+  createClient(account: Held, kit: RuntimeKit): AnyMessagingClient;
 }
 
 /** Receives and sends for one connection, with exactly the features its adapter
@@ -218,7 +218,7 @@ export function messagingAdapter<const F extends MessagingFeature = never>(adapt
   chatRules: KindChatRules;
   features: readonly F[];
   receives?: false;
-  createClient(credential: Credential, kit: RuntimeKit): MessagingClient<F> & Without<F>;
+  createClient(account: Held, kit: RuntimeKit): MessagingClient<F> & Without<F>;
 }): MessagingAdapter {
   return adapter as unknown as MessagingAdapter;
 }

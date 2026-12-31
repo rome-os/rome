@@ -255,7 +255,7 @@ export function emailMessaging(deps: EmailDescriptorDeps): MessagingAdapter {
     // Every email wakes the agent, and no rule is the guardian's to set.
     chatRules: EMAIL_CHAT_RULES,
     features: ["attachments"],
-    createClient(cred, kit) {
+    createClient({ credential: cred }, kit) {
       const material = cred.material as unknown as EmailInboxMaterial;
       const config: EmailInboxCoordinates = {
         address: material.address,

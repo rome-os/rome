@@ -11,7 +11,7 @@ import { actOf } from "./actor/act.js";
 import { accessOf } from "./access.js";
 import { type MailReader, pullFrom } from "./mail-reader.js";
 import type { Pull } from "./pull.js";
-import type { ServiceClient } from "./service-adapter.js";
+import type { ServiceClient, ServiceTool } from "./service-adapter.js";
 import { receiveOn, type Settled, settled } from "./actor/messaging-client.js";
 import { promised } from "./promised.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
@@ -213,8 +213,8 @@ interface Contracts {
   /** How Rome talks on the kind's accounts. Absent for a kind with no chats. */
   readonly messaging?: MessagingAdapter;
   readonly mailReader?: MailReader;
-  /** The address the person gave for an account, for a kind they added. */
-  readonly addressOf?: (id: ConnectionId) => string | undefined;
+  /** What Rome keeps of an account beside its grant, for a kind the person added. */
+  readonly kept?: (id: ConnectionId) => Pick<Held, "address" | "tools"> | undefined;
 }
 
 /** How long a disconnect's operation waits for the transports' drain. It runs
@@ -1032,17 +1032,17 @@ class ConnectionImpl implements Connection {
   readonly descriptor: ConnectionDescriptor;
   readonly mail?: Connection["mail"];
   private readonly messaging: MessagingAdapter | undefined;
-  private readonly address: () => string | undefined;
+  private readonly kept: () => Pick<Held, "address" | "tools"> | undefined;
 
   constructor(
     /** What this connection is apart from its grant, as it is kept. */
     readonly record: ConnectionRecord,
-    { descriptor, messaging, mailReader, addressOf }: RegisteredDescriptor,
+    { descriptor, messaging, mailReader, kept }: RegisteredDescriptor,
     private readonly registry: ConnectionRegistry,
   ) {
     this.descriptor = descriptor;
     this.messaging = messaging;
-    this.address = () => addressOf?.(record.id);
+    this.kept = () => kept?.(record.id);
     if (mailReader) this.mail = { open: () => this.openMail(mailReader) };
     this.id = record.id;
     this.connectionKind = record.connectionKind;
@@ -1080,8 +1080,12 @@ class ConnectionImpl implements Connection {
   }
 
   get host(): string | undefined {
-    const address = this.address();
+    const address = this.kept()?.address;
     return address && new URL(address).host;
+  }
+
+  get tools(): readonly ServiceTool[] {
+    return this.descriptor.adapter?.tools ?? this.kept()?.tools ?? [];
   }
 
   /** The account, as its service is handed it with `credential`. */
@@ -1089,7 +1093,6 @@ class ConnectionImpl implements Connection {
     credential: Credential,
     { account, noSignIn }: Pick<GrantValue, "account" | "noSignIn"> = this,
   ): Held {
-    const address = this.address();
     return {
       connection: this.id,
       credential,
@@ -1099,7 +1102,7 @@ class ConnectionImpl implements Connection {
       },
       ...(noSignIn && { noSignIn }),
       broken: this.machine.phase === "broken",
-      ...(address && { address }),
+      ...this.kept(),
     };
   }
 
@@ -1610,9 +1613,10 @@ class ConnectionImpl implements Connection {
    *  kind's adapter creates. */
   private build({ kind }: CapabilitySlot, credential: Credential, kit: RuntimeKit) {
     const { descriptor } = this;
-    if (kind === "messaging") return this.messaging!.createClient(credential, kit);
+    const account = this.heldWith(credential);
+    if (kind === "messaging") return this.messaging!.createClient(account, kit);
     if (!descriptor.adapter) throw new Error(`${descriptor.connectionKind} has no service.`);
-    return descriptor.adapter.createClient(this.heldWith(credential));
+    return descriptor.adapter.createClient(account);
   }
 
   /** Hands `msg` to whoever receives for every connection. Settles once it is
@@ -1794,8 +1798,6 @@ class ConnectionImpl implements Connection {
    *  changes with it. */
   private makeKit(grantEpoch: string | null): RuntimeKit {
     return {
-      connectionId: this.id,
-      account: this.account,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
       privateState: {

@@ -155,7 +155,7 @@ export const github = (
       account.credential.expiresAt === "never" && !account.credential.material.refreshToken
         ? confirm(account.credential)
         : access.renewAccess(account),
-    tools: () => tools,
+    tools,
     events: () => GITHUB_EVENTS,
     createClient(account) {
       const api = apiOf(account.credential);

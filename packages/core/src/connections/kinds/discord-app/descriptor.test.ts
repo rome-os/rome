@@ -70,7 +70,10 @@ function running(options: {
   const messaging = discordAppMessaging(deps);
   const talker = driven(
     messaging.createClient(
-      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      heldAccount({
+        material: { depositKey: "key-1", botId: "1", botUsername: "Rome" },
+        expiresAt: "never",
+      }),
       kit,
     ),
   );
@@ -158,7 +161,7 @@ describe("Rome's Discord bot connection", () => {
         }),
         depositUrl: async () => null,
         ...people,
-      }).createClient(credential, kit),
+      }).createClient(heldAccount(credential), kit),
     );
     await expect(refused.history?.read("4" as never, { limit: 15 })).rejects.toBeInstanceOf(
       CredentialRejected,
@@ -170,7 +173,7 @@ describe("Rome's Discord bot connection", () => {
         }),
         depositUrl: async () => null,
         ...people,
-      }).createClient(credential, kit),
+      }).createClient(heldAccount(credential), kit),
     );
     await expect(gone.history?.read("4" as never, { limit: 15 })).rejects.toThrow(
       "This Discord account sees no chat 4",
@@ -391,7 +394,10 @@ describe("Rome's Discord bot connection", () => {
       ...people,
     });
     const client = messaging.createClient(
-      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      heldAccount({
+        material: { depositKey: "key-1", botId: "1", botUsername: "Rome" },
+        expiresAt: "never",
+      }),
       fakeKit({}).kit,
     );
     const listed = await Effect.runPromise(

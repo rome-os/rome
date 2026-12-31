@@ -185,7 +185,7 @@ function buildTalker(
 } {
   const messaging = emailMessaging(makeDeps(provider, depsOverride));
   const { kit, ingress } = fakeKit();
-  const talker = driven(messaging.createClient(validCred(material), kit));
+  const talker = driven(messaging.createClient(heldAccount(validCred(material)), kit));
   const faults: ReceiveFault[] = [];
   return {
     talker,
@@ -265,7 +265,7 @@ describe("email Talker fault mapping", () => {
     const provider = makeProvider();
     const messaging = emailMessaging(makeDeps(provider));
     const { kit, ingress } = fakeKit();
-    const talker = driven(messaging.createClient(validCred(), kit));
+    const talker = driven(messaging.createClient(heldAccount(validCred()), kit));
     const received: ChannelMessage[] = [];
     talker.start(
       (msg) => void received.push(channelMessageOf(msg, "email")),
@@ -311,7 +311,7 @@ function buildDeliveringTalker(provider: MailProvider): {
 } {
   const messaging = emailMessaging(makeDeps(provider));
   const { kit, ingress } = fakeKit();
-  const talker = driven(messaging.createClient(validCred(), kit));
+  const talker = driven(messaging.createClient(heldAccount(validCred()), kit));
   const delivered: ChannelMessage[] = [];
   talker.start(
     (msg) => void delivered.push(channelMessageOf(msg, "email")),

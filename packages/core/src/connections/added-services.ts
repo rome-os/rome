@@ -21,7 +21,7 @@ import type { ConnectionRegistry } from "./registry.js";
 import type { ServiceAdapter, ServiceTool } from "./service-adapter.js";
 import { askUntil } from "./setup/ask-until.js";
 import type { SetupContext, SetupGrant, SetupInteraction } from "./setup/types.js";
-import type { ConnectionDescriptor, Credential } from "./types.js";
+import type { ConnectionDescriptor, Credential, Held } from "./types.js";
 
 const log = createLogger("connections");
 
@@ -39,15 +39,14 @@ export interface AddedServiceAccess {
   ): Effect.Effect<
     {
       credential: Credential;
-      tools: readonly ServiceTool[];
       /** The service lets Rome in without a sign-in and offers none. */
       open?: true;
     },
     Error,
     Scope.Scope
   >;
-  /** The service that connects so and has these tools. */
-  adapterOf(its: Pick<ServiceAdapter, "requestAccess" | "tools">): ServiceAdapter;
+  /** The service that connects so. */
+  adapterOf(its: Pick<ServiceAdapter, "requestAccess">): ServiceAdapter;
 }
 
 export interface AddedServices {
@@ -192,6 +191,28 @@ function summaryOf(tools: readonly ServiceTool[]): string {
   const list = [...named, ...(rest > 0 ? [`${rest} ${named.length > 0 ? "more" : "in all"}`] : [])];
   return `A service the guardian added. Tools across its accounts: ${list.join(", ")}.`;
 }
+
+/** What `credential` can do at `address`, read before either is saved. */
+const toolsAt = (adapter: ServiceAdapter, address: string, credential: Credential) => {
+  const { host } = new URL(address);
+  // No connection has it yet, and the person has not named the account.
+  const account: Held = {
+    connection: "",
+    credential,
+    account: { id: null, name: host },
+    broken: false,
+    address,
+  };
+  return Effect.acquireUseRelease(
+    Effect.sync(() => adapter.createClient(account)),
+    (client) => client.listTools?.() ?? Effect.succeed([]),
+    (client) => client.close,
+  ).pipe(
+    Effect.mapError(
+      () => new Error(`${host} let Rome sign in, but did not say what it can do. Try again.`),
+    ),
+  );
+};
 
 export class RomeAddedServices implements AddedServices {
   /** Records as they are kept, null for none. A change drops its entry. */
@@ -501,7 +522,7 @@ export class RomeAddedServices implements AddedServices {
 
   #register(id: string, url: URL): void {
     this.deps.registry.register(this.#describe(id, url), {
-      addressOf: (connectionId) => this.#record(id)?.accounts.get(connectionId)?.address,
+      kept: (connectionId) => this.#record(id)?.accounts.get(connectionId),
     });
   }
 
@@ -520,11 +541,12 @@ export class RomeAddedServices implements AddedServices {
           Effect.sync(() => this.#try(id, new URL(address))),
           (release) => Effect.sync(release),
         );
-        const { credential, tools, open } = yield* access.signIn(address, interact, {
+        const { credential, open } = yield* access.signIn(address, interact, {
           ...ctx,
           refused: address === kept && renewed?.state() === "broken",
           adding: !renewed && record() !== null,
         });
+        const tools = yield* ctx.step("list-tools", toolsAt(adapter, address, credential));
         const grant = (account: string, name?: string): SetupGrant => ({
           credential,
           // The service never says whose it is, so the person names it.
@@ -546,6 +568,7 @@ export class RomeAddedServices implements AddedServices {
       const byName = new Map(accounts.flatMap(({ tools }) => tools.map((t) => [t.name, t])));
       return [...byName.values()];
     };
+    const adapter = access.adapterOf({ requestAccess: connect });
     return {
       connectionKind: id,
       serviceId: id,
@@ -565,10 +588,7 @@ export class RomeAddedServices implements AddedServices {
         return record()?.name ?? url.host;
       },
       finishesOn: "web",
-      adapter: access.adapterOf({
-        requestAccess: connect,
-        tools: (connectionId) => record()?.accounts.get(connectionId)?.tools ?? [],
-      }),
+      adapter,
     };
   }
 }

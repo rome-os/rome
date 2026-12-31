@@ -13,10 +13,12 @@ import { heldAccount } from "../test-fixtures.js";
 let server: StandInMcpServer;
 let client: ServiceClient;
 const open = (key?: string) =>
-  remoteMcp({
-    requestAccess: () => Effect.die("not used"),
-    tools: () => server.tools,
-  }).createClient(heldAccount(keyCredential(key), { address: `${server.address}?key=secret` }));
+  remoteMcp({ requestAccess: () => Effect.die("not used") }).createClient(
+    heldAccount(keyCredential(key), {
+      address: `${server.address}?key=secret`,
+      tools: server.tools,
+    }),
+  );
 
 beforeEach(async () => {
   server = await standInMcpServer();

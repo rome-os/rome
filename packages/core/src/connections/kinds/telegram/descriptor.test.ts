@@ -10,7 +10,7 @@
 
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
-import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
+import { fakeKit, driven, type DrivenTalker, heldAccount } from "../../test-fixtures.js";
 import type { ChatId, ChannelMessage } from "@rome-os/app-runtime";
 import { Bot, type Transformer } from "grammy";
 import type { Update, UserFromGetMe } from "grammy/types";
@@ -173,7 +173,7 @@ describe("telegram descriptor shape", () => {
   it("exposes an awaitable stop() and forwards saveIncomingAttachments", () => {
     const factory = new FaultBotFactory(true);
     const messaging = telegramMessaging({ createBot: factory.createBot });
-    const talker = driven(messaging.createClient(validCred(), fakeKit().kit));
+    const talker = driven(messaging.createClient(heldAccount(validCred()), fakeKit().kit));
     // stop() returns the adapter's drain promise so registry.stopAll can await
     // grammy's bot.stop() letting in-flight sends / the long-poll finish.
     talker.start(
@@ -240,7 +240,7 @@ describe("telegram inbound delivery", () => {
   it("delivers the transport's message as apps receive it, field for field", async () => {
     const factory = new FaultBotFactory(/* skipInit */ true);
     const messaging = telegramMessaging({ createBot: factory.createBot });
-    const talker = driven(messaging.createClient(validCred(), fakeKit().kit));
+    const talker = driven(messaging.createClient(heldAccount(validCred()), fakeKit().kit));
     const delivered: unknown[] = [];
     talker.start(
       (msg) => void delivered.push(channelMessageOf(msg, "telegram")),
@@ -309,7 +309,7 @@ function buildTalker(factory: FaultBotFactory): {
   start: () => void;
 } {
   const messaging = telegramMessaging({ createBot: factory.createBot });
-  const talker = driven(messaging.createClient(validCred(), fakeKit().kit));
+  const talker = driven(messaging.createClient(heldAccount(validCred()), fakeKit().kit));
   const faults: ReceiveFault[] = [];
   return {
     talker,

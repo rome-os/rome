@@ -115,6 +115,9 @@ export interface Held {
   /** The address the person gave, for a service they added. It may hold a key, so only its
    *  host is shown. */
   readonly address?: string;
+  /** What the client's `listTools` answered last, for a service whose accounts differ in
+   *  tools. The connection layer reads it before it saves a sign-in, and again every hour. */
+  readonly tools?: readonly ServiceTool[];
 }
 
 /** What a builder supplies per grant. */
@@ -171,6 +174,8 @@ export interface Connection {
   readonly noSignIn?: true;
   /** What its sign-in allowed, for a service that says. Kept while broken. */
   readonly scopes?: readonly string[];
+  /** What Rome can do there, known also while it is broken. */
+  readonly tools: readonly ServiceTool[];
   /** Where the service is, for one the person added. */
   readonly host?: string;
   /** When it was made. A disconnect ends it, and connecting again makes another. */
@@ -246,9 +251,6 @@ export interface PrivateState {
 
 /** The runtime services builders need, handed to build(). */
 export interface RuntimeKit {
-  readonly connectionId: ConnectionId;
-  /** The account the grant reaches, once a sign-in said it. */
-  readonly account?: Account;
   /** What the capabilities keep for themselves while they run, such as
    *  session keys or a cached key: the grant never changes with
    *  it. It belongs to the grant they were built on, so a new grant starts

@@ -471,7 +471,7 @@ export function feishuMessaging(deps: FeishuDescriptorDeps): MessagingAdapter {
     whose: "rome",
     chatRules: FEISHU_CHAT_RULES,
     features: ["working", "chats", "directChats"],
-    createClient(cred, kit) {
+    createClient({ connection, credential: cred, account }) {
       // Inline material for the grant (never an external resolver for
       // a Talk grant); the setup packs these fields.
       const app = cred.material as unknown as FeishuAppMaterial;
@@ -479,11 +479,11 @@ export function feishuMessaging(deps: FeishuDescriptorDeps): MessagingAdapter {
         appId: app.appId,
         appSecret: app.appSecret,
         domain: app.domain,
-        connectionId: kit.connectionId,
+        connectionId: connection,
         chatSettings: deps.chatSettings,
         pressed: deps.pressed,
         listAgents: deps.listAgents,
-        accountAgent: () => deps.accountAgentOf?.(kit.connectionId),
+        accountAgent: () => deps.accountAgentOf?.(connection),
         hasAgent: deps.hasAgent,
       };
       const adapter = new FeishuAdapter(config, createChannel);
@@ -491,7 +491,7 @@ export function feishuMessaging(deps: FeishuDescriptorDeps): MessagingAdapter {
       return {
         status: {
           // The handle is the application id, which no mention shows.
-          mentionedAs: () => kit.account?.displayName ?? null,
+          mentionedAs: () => account.displayName ?? null,
         },
         working: {
           show: (_chatId, messageId) =>
@@ -524,7 +524,7 @@ export function feishuMessaging(deps: FeishuDescriptorDeps): MessagingAdapter {
               return {
                 conversations: page.items.map((conversation) => ({
                   ref: {
-                    connectionId: kit.connectionId,
+                    connectionId: connection,
                     chatId: conversation.id as import("@rome-os/app-runtime").ChatId,
                   },
                   connectionKind: "feishu",

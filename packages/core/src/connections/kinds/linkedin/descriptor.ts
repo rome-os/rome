@@ -288,9 +288,9 @@ export function linkedinMessaging({ browsers, ...deps }: LinkedInDescriptorDeps)
     // The inbox is mirrored into the store by the poller; nothing is
     // delivered as an inbound turn.
     receives: false,
-    createClient(credential, kit) {
+    createClient({ credential, account }) {
       const run = browsers.runOn(browserOf(credential.material));
-      const sink = deps.syncSinkOf(kit.account?.id ?? "");
+      const sink = deps.syncSinkOf(account.id ?? "");
       const poller = new LinkedInInboxPoller({
         sink,
         run,

@@ -1,5 +1,5 @@
-// The adapter of a remote MCP server. What keeps its name, its account and its
-// tools gives `requestAccess` and `tools`.
+// The adapter of a remote MCP server. What keeps its name and its account gives
+// `requestAccess`.
 
 import {
   InsufficientScopeError,
@@ -30,13 +30,11 @@ import {
   whyUnusable,
 } from "./server.js";
 
-export const remoteMcp = (
-  its: Pick<ServiceAdapter, "requestAccess" | "tools">,
-): ServiceAdapter => ({
+export const remoteMcp = (its: Pick<ServiceAdapter, "requestAccess">): ServiceAdapter => ({
   ...its,
   renewAccess,
   events: () => [],
-  createClient: (account) => makeClient(account, () => its.tools(account.connection)),
+  createClient: makeClient,
 });
 
 /** A request that came to nothing. */
@@ -53,10 +51,8 @@ class Failed extends Data.TaggedError("Failed")<{
 const staysOpen = (error: unknown) =>
   error instanceof InsufficientScopeError || error instanceof ProtocolError;
 
-function makeClient(
-  { address = "", credential }: Held,
-  tools: () => ReturnType<ServiceAdapter["tools"]>,
-): ServiceClient {
+function makeClient({ address = "", credential, tools = [] }: Held): ServiceClient {
+  let listed = tools;
   const { host } = new URL(address);
   const closed = Deferred.makeUnsafe<never, Failed>();
   const isClosed = () => Deferred.isDoneUnsafe(closed);
@@ -127,7 +123,7 @@ function makeClient(
 
   return {
     callTool(name, args) {
-      const tool = tools().find((each) => each.name === name);
+      const tool = listed.find((each) => each.name === name);
       return request(
         ({ client }, signal) =>
           client.callTool(
@@ -174,6 +170,7 @@ function makeClient(
     },
     listTools: () =>
       request(({ client }, signal) => toolsOf(client, signal), true).pipe(
+        Effect.tap((now) => Effect.sync(() => void (listed = now))),
         Effect.mapError(({ error }) =>
           error instanceof SignInAsked ? refused() : noAnswer(error),
         ),
