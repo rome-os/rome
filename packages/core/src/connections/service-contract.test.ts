@@ -28,10 +28,8 @@ const CONTRACT = {
     romesOwnAccount: true,
     accountIdOf: true,
     knowsAgain: true,
-    autoFollow: true,
     oldCalls: true,
     accountText: true,
-    intro: true,
     capabilities: true,
     adapter: true,
     serviceId: true,
@@ -43,9 +41,6 @@ const CONTRACT = {
   >,
   "ConnectionDescriptor.custody": { sync: true, clear: true, usage: true } satisfies Members<
     NonNullable<ConnectionDescriptor["custody"]>
-  >,
-  "ConnectionDescriptor.autoFollow": { kinds: true, intro: true, failed: true } satisfies Members<
-    NonNullable<ConnectionDescriptor["autoFollow"]>
   >,
   "ConnectionDescriptor.capabilities": {
     messaging: true,

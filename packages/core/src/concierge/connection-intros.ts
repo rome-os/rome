@@ -1,18 +1,14 @@
 // What Rome does once the guardian connects an account: it turns on mail alerts
-// where the kind asks for that, and says one line about what the connection is
-// good for. Core posts it by one rule for every connection, wherever it was
-// connected from; the Concierge decides nothing about it.
+// for a mailbox, and says one line about a mailbox or a device's ability. Core
+// posts it by one rule, wherever it was connected from; the Concierge decides
+// nothing about it.
 // Vocabulary: docs/design/connections.md#intro.
 
-import {
-  type AutoFollow,
-  type ConnectionIntro,
-  type IntroWords,
-  wordsIn,
-} from "../connections/intro.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import { createLogger } from "../logger.js";
 import { type ConciergeOwner, GUARDIAN_OWNER } from "../webchat/owner.js";
+import { type ConnectionIntro, type IntroWords, wordsIn } from "./intro.js";
+import { MAIL_FOLLOWED, MAIL_NOT_FOLLOWED } from "./mail-intro.js";
 import type { ConciergeFollowing } from "./service-follows.js";
 import type { ConciergeService } from "./service.js";
 
@@ -50,7 +46,9 @@ export interface ConnectedAccount {
   connectionId?: string;
   /** A device's capability, which only the guardian gets. */
   device?: boolean;
-  autoFollow?: AutoFollow;
+  /** Its mail can be read, so Rome follows its new mail by itself and says whether that worked. */
+  mail?: boolean;
+  /** What Rome says of one that keeps no mail. */
   intro?: ConnectionIntro;
   /** Who pressed Connect; the guardian when unknown. */
   owner?: ConciergeOwner;
@@ -113,7 +111,7 @@ function introText(label: string, intro: ConnectionIntro, language: string | nul
   return `${connected}${language?.startsWith("zh") ? "" : " "}${wordsIn(intro, language)}`;
 }
 
-/** Introduces each newly connected account once, and turns on what its kind follows by itself. */
+/** Introduces each newly connected account once, and follows the new mail of a mailbox. */
 export class ConnectionIntros {
   readonly #deps: ConnectionIntrosDeps;
   #writes: Promise<unknown> = Promise.resolve();
@@ -251,7 +249,7 @@ export class ConnectionIntros {
     owner: ConciergeOwner,
     fromChat: string | null,
   ): Promise<Shown> {
-    if (account.autoFollow) return this.#autoFollow(account, owner, fromChat);
+    if (account.mail) return this.#followMail(account, owner, fromChat);
     const { intro } = account;
     if (!intro) return "none";
     return this.#exclusive(async () => {
@@ -282,24 +280,23 @@ export class ConnectionIntros {
     });
   }
 
-  /** Turns on what the kind follows by itself, then says whether that worked. */
-  async #autoFollow(
-    { kind, label, connectionId, autoFollow }: ConnectedAccount,
+  /** Follows the new mail of a mailbox, then says whether that worked. */
+  async #followMail(
+    { kind, label, connectionId }: ConnectedAccount,
     owner: ConciergeOwner,
     fromChat: string | null,
   ): Promise<Shown> {
-    if (!connectionId || !autoFollow) return "none";
+    if (!connectionId) return "none";
     const { service, stillConnected } = this.#deps;
     const chatId = fromChat ?? (await service.ensureChatId(owner));
     const connected = () => stillConnected({ kind, connectionId });
     const target = await this.#mailboxReady(kind, connectionId);
     const ready = target !== null;
-    const enabled =
-      ready && connected() && (await this.#follow(kind, target, autoFollow, chatId, owner));
+    const enabled = ready && connected() && (await this.#follow(kind, target, chatId, owner));
     const language = await service.language().catch(() => null);
     // Disconnected meanwhile: there is nothing to say.
     if (!connected()) return "none";
-    const words = enabled ? autoFollow.intro : autoFollow.failed;
+    const words = enabled ? MAIL_FOLLOWED : MAIL_NOT_FOLLOWED;
     await service.sayAsRome(chatId, { type: "text", content: introText(label, words, language) });
     log.info("mail auto follow settled", { kind, ready, enabled });
     return "intro";
@@ -309,7 +306,6 @@ export class ConnectionIntros {
   async #follow(
     source: string,
     target: string,
-    { kinds }: AutoFollow,
     chatId: string,
     owner: ConciergeOwner,
   ): Promise<boolean> {
@@ -319,7 +315,13 @@ export class ConnectionIntros {
       // Also over the chat and delivery of one that was connected before: Rome says next, in this
       // chat, that alerts are on.
       await following.follow(
-        { source, target, kinds, delivery: { now: true, digest: true }, chatId },
+        {
+          source,
+          target,
+          kinds: { new_mail: true },
+          delivery: { now: true, digest: true },
+          chatId,
+        },
         owner,
       );
       return true;
