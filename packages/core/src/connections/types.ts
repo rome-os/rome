@@ -338,7 +338,8 @@ export type ChatSettingsPort = ChatSettingsControl & {
   observe?(descriptor: ChatDescriptor): void;
 };
 
-/** A connection kind declaration. */
+/** A connection kind declaration. Its members are listed in service-contract.test.ts, which
+ *  refuses a new one. */
 export type ConnectionDescriptor = KindDeclaration &
   (
     | {
