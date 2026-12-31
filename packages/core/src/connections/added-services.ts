@@ -16,7 +16,7 @@ import type { DrizzleDb, DrizzleTx } from "../db/index.js";
 import { addedServiceAccounts, addedServices, connections } from "../db/schema/system.js";
 import { createLogger } from "../logger.js";
 import { makeFiberRuntime } from "./actor/fibers.js";
-import { addedServiceId, isAddedService } from "./added-service-id.js";
+import { addedServiceId } from "./added-service-id.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { ServiceAdapter, ServiceTool } from "./service-adapter.js";
 import { askUntil } from "./setup/ask-until.js";
@@ -232,7 +232,13 @@ export class RomeAddedServices implements AddedServices {
       db: DrizzleDb;
       registry: Pick<
         ConnectionRegistry,
-        "register" | "unregister" | "isRegistered" | "registeredKinds" | "serviceOf" | "find"
+        | "register"
+        | "unregister"
+        | "isRegistered"
+        | "isAdded"
+        | "registeredKinds"
+        | "serviceOf"
+        | "find"
       >;
       access: AddedServiceAccess;
     },
@@ -302,7 +308,7 @@ export class RomeAddedServices implements AddedServices {
   }
 
   remove(tx: DrizzleTx, id: string): void {
-    if (!isAddedService(id) || !this.deps.registry.isRegistered(id)) return;
+    if (!this.deps.registry.isAdded(id)) return;
     const left = tx.select().from(connections).where(eq(connections.connectionKind, id)).get();
     if (!left) tx.delete(addedServices).where(eq(addedServices.id, id)).run();
     this.#changed(id);
@@ -485,7 +491,7 @@ export class RomeAddedServices implements AddedServices {
     if (refused) return refused;
     const { registry } = this.deps;
     const builtIn = registry.registeredKinds().flatMap((kind) => {
-      return isAddedService(kind) ? [] : [registry.serviceOf(kind)?.name ?? kind];
+      return registry.isAdded(kind) ? [] : [registry.serviceOf(kind)?.name ?? kind];
     });
     const others = exec
       .select({ id: addedServices.id, name: addedServices.name })

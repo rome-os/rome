@@ -1,7 +1,6 @@
 // Which kinds of connection this Rome lists, and which it offers for a new
 // account, for the list in Settings and the `<connections>` header.
 
-import { isAddedService } from "../connections/added-service-id.js";
 import { isEnabledOAuthProvider, isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 import { romeCloudUnavailableReason } from "../connections/oauth/rome-cloud-oauth.js";
 import type { ServiceInfo } from "../connections/types.js";
@@ -19,9 +18,12 @@ export const isUnlisted = (connectionKind: string): boolean =>
 
 /** Whether this Rome offers a kind for a new account: not deprecated, not
  *  one the person added by its address, and not a provider turned off here. */
-export function offersKind(connectionKind: string): boolean {
+export function offersKind(
+  registry: { isAdded(kind: string): boolean },
+  connectionKind: string,
+): boolean {
   if (WITHHELD[connectionKind] === "deprecated") return false;
-  if (isAddedService(connectionKind)) return false;
+  if (registry.isAdded(connectionKind)) return false;
   return !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind);
 }
 

@@ -2013,7 +2013,7 @@ async function main() {
                   ...(await notConnectedServices(
                     connectionRegistry,
                     (kind) =>
-                      offersKind(kind) &&
+                      offersKind(connectionRegistry, kind) &&
                       canStartConnecting(connectionRegistry, kind) &&
                       kindOffered(kind),
                   )),

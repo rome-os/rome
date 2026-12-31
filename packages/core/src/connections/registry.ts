@@ -318,6 +318,12 @@ export class ConnectionRegistry {
     return this.descriptors.has(connectionKind);
   }
 
+  /** Whether a registered kind is a service the person added by its address:
+   *  only one of those keeps an address and tools per account. */
+  isAdded(connectionKind: string): boolean {
+    return this.descriptors.get(connectionKind)?.kept !== undefined;
+  }
+
   /** The service a kind connects, for code above the connections. */
   serviceOf(connectionKind: string): ServiceInfo | null {
     const descriptor = this.getDescriptor(connectionKind);

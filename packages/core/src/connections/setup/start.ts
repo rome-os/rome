@@ -2,7 +2,6 @@
 // Connect does (`POST /api/connections/:id/grants/:name/setup`) and as core's
 // connect card does in the chat. Vocabulary: docs/design/connections.md.
 
-import { isAddedService } from "../added-service-id.js";
 import { type AddedServices, alreadyConnectedAs } from "../added-services.js";
 import { accessOf } from "../access.js";
 import type { ConnectionRegistry } from "../registry.js";
@@ -103,7 +102,7 @@ export async function startConnectionSetup(
   // kind with no setup changes nothing.
   const descriptor = registry.getDescriptor(target.connectionKind);
   if (!target.connectionId) {
-    const offered = isAddedService(target.connectionKind)
+    const offered = registry.isAdded(target.connectionKind)
       ? await deps.addByUrlOffered?.()
       : await deps.offered(target.connectionKind);
     if (!offered) return refused(404, "This kind of connection is not offered yet.");
@@ -113,7 +112,7 @@ export async function startConnectionSetup(
   }
   let address: string | undefined;
   if (request.address !== undefined) {
-    if (!target.connectionId || !isAddedService(target.connectionKind) || !deps.addedServices) {
+    if (!target.connectionId || !registry.isAdded(target.connectionKind) || !deps.addedServices) {
       return refused(400, "This connection has no address to change.");
     }
     const judged = deps.addedServices.newAddress(target.connectionKind, request.address);

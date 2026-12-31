@@ -13,10 +13,6 @@ export function addedServiceId(url: URL, turn: number): string {
   return `${host}_${BigInt(`0x${digest}`).toString(36).slice(0, 6)}`;
 }
 
-/** Whether a kind of connection is a service the person added by its address. */
-export const isAddedService = (connectionKind: string): boolean =>
-  hostOfAddedServiceId(connectionKind) !== undefined;
-
 /** The host in the id of an added service, connected or not, or undefined for
  *  any other id, which has no dot. A host without one is known only when it is
  *  this computer: "localhost", or "1" for `[::1]`. */

@@ -400,6 +400,27 @@ it("moves a service to a new address at a reconnect, and its saved calls with it
   expect(w.answers.join("\n")).not.toContain("s3cret");
 });
 
+it("shows, moves and removes a service whose host has no dot", async () => {
+  const w = world();
+  const rome = await w.start();
+  await rome.connect("https://nas/mcp", "Home");
+  const [{ id }] = w.rows();
+  const [connection] = rome.registry.all();
+  const { kinds } = (await rome.send("GET", "/connections")).body;
+  expect(kinds).toMatchObject([{ kind: id, name: "Home", host: "nas" }]);
+
+  const moved = "https://nas2/mcp";
+  const start = `/connections/${connection.id}/start`;
+  const { cid } = (await rome.send("POST", start, { address: moved })).body;
+  await rome.input(cid, { key: "k2" });
+  expect(await rome.ended(cid)).toMatchObject({ status: "done" });
+  expect(w.rows()).toMatchObject([{ id, address: moved }]);
+
+  await rome.send("DELETE", `/connections/${connection.id}`);
+  await expect.poll(rome.kinds).toEqual([]);
+  expect(w.rows()).toEqual([]);
+});
+
 it("keeps the old address and its credential when a move does not finish", async () => {
   const w = world();
   const rome = await w.start();

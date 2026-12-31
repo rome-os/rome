@@ -53,7 +53,7 @@ import { ChannelRecordsRepository } from "../../db/repositories/channel-records.
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
 import { remoteMcpOffered, kindOffered } from "../kinds-on-trial.js";
-import { hostOfAddedServiceId, isAddedService } from "../../connections/added-service-id.js";
+import { hostOfAddedServiceId } from "../../connections/added-service-id.js";
 import { whatItDoes } from "../../connections/added-services.js";
 import { isUnlisted, offersKind } from "../offered-kinds.js";
 import type { ApiDeps } from "../deps.js";
@@ -255,7 +255,7 @@ function chatRuleDefaultsOfKind(messaging: MessagingAdapter | null): ChatSetting
 /** What a service the person added shows: its host, and what its tools do. */
 function addedServiceView(registry: ConnectionRegistry, conn: Connection) {
   const { connectionKind } = conn;
-  if (!isAddedService(connectionKind)) return {};
+  if (!registry.isAdded(connectionKind)) return {};
   const accounts = registry.find(connectionKind);
   // The host of the oldest account, as the next one signs in there.
   const host = accounts[0]?.host ?? hostOfAddedServiceId(connectionKind);
@@ -388,7 +388,7 @@ async function placeholderViews(
   const kinds = registry
     .registeredKinds()
     .filter((connectionKind) => registry.find(connectionKind).length === 0)
-    .filter(offersKind);
+    .filter((connectionKind) => offersKind(registry, connectionKind));
   const offered = await Promise.all(kinds.map(kindOffered));
   return kinds
     .filter((_, index) => offered[index])
@@ -547,7 +547,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
         offers: (kind) => {
           const held = registry.find(kind).filter((each) => each.state() !== null);
           if (held[0]?.noSignIn) return false;
-          if (!isAddedService(kind)) return offersKind(kind);
+          if (!registry.isAdded(kind)) return offersKind(registry, kind);
           // One that is being disconnected takes no other account.
           return addsByUrl && held.length > 0;
         },
