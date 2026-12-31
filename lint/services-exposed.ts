@@ -24,9 +24,10 @@ const EXPOSED: Readonly<Record<string, number>> = {
   "wiring/boot.ts": 1,
 };
 
-/** Each file under `coreDir` that takes a service whole on more or fewer lines than `listed`
- *  says. */
-export function checkServicesExposed(coreDir: string, listed = EXPOSED): string[] {
+/** The files under `coreDir` that take a service whole on more lines than `listed` says, and
+ *  those on fewer. The fewer only ask for a new number: two changes merged at once would
+ *  otherwise break main. */
+export function checkServicesExposed(coreDir: string, listed = EXPOSED) {
   const found = new Map<string, number>();
   for (const path of readdirSync(coreDir, { recursive: true, encoding: "utf8" })) {
     const file = path.replaceAll("\\", "/");
@@ -35,20 +36,27 @@ export function checkServicesExposed(coreDir: string, listed = EXPOSED): string[
     const count = lines.filter((line) => WHOLE_SERVICE.test(line)).length;
     if (count > 0) found.set(file, count);
   }
-  return [...new Set([...found.keys(), ...Object.keys(listed)])].sort().flatMap((file) => {
+  const more: string[] = [];
+  const fewer: string[] = [];
+  for (const file of [...new Set([...found.keys(), ...Object.keys(listed)])].sort()) {
     const [now, most] = [found.get(file) ?? 0, listed[file] ?? 0];
     if (now > most)
-      return `${file} takes a service whole on ${now} lines, and ${most} are allowed. Code outside connections/ reads what it needs of a service or an account from the registry.`;
+      more.push(
+        `${file} takes a service whole on ${now} lines, and ${most} are allowed. Code outside connections/ reads what it needs of a service or an account from the registry.`,
+      );
     if (now < most)
-      return `${file} takes a service whole on ${now} lines now. Put that number in EXPOSED in lint/services-exposed.ts, or remove the file from it at 0.`;
-    return [];
-  });
+      fewer.push(
+        `${file} takes a service whole on ${now} lines now. Put that number in EXPOSED in lint/services-exposed.ts, or remove the file from it at 0.`,
+      );
+  }
+  return { more, fewer };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-  const findings = checkServicesExposed(join(root, "packages", "core", "src"));
-  for (const finding of findings) console.error(`  - ${finding}`);
-  if (findings.length > 0) process.exitCode = 1;
+  const { more, fewer } = checkServicesExposed(join(root, "packages", "core", "src"));
+  for (const finding of more) console.error(`  - ${finding}`);
+  for (const note of fewer) console.log(`  - ${note}`);
+  if (more.length > 0) process.exitCode = 1;
   else console.log("services-exposed: no more code takes a service whole than is listed");
 }
