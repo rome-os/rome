@@ -561,7 +561,7 @@
     },
     "addMenu": "新增到訊息",
     "addFiles": "新增檔案或照片",
-    "slashCommands": "斜線指令",
+    "slashCommands": "斜槓命令",
     "dropFiles": "拖放檔案以上傳",
     "removeFile": "移除 {{name}}",
     "zoomIn": "放大",
