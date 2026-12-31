@@ -7,11 +7,10 @@ import type { MailReader } from "../mail-reader.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
 import type { SetupInteraction } from "../setup/types.js";
-import type { ConnectionDescriptor, GrantName, ProfileDisplay, ProfileRecord } from "../types.js";
+import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord } from "../types.js";
 
 export interface OAuthKind {
   /** What the one credential is for: a `user`, a `store`, a `workspace`. */
-  grant: GrantName;
   profile: AccountProfile;
   /** The record with what the sign-in left out of it, asked of the provider.
    *  Fails when it cannot be had, which fails the grant before anything is

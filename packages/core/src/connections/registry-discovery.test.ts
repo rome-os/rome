@@ -45,7 +45,7 @@ describe("scenario 1: chat unlocked by its grant", () => {
 
     const conn = await reg.connect("fake-telegram");
     expect(conn.isUnlocked("chat")).toBe(false);
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, validCredential());
 
     expect(conn.isUnlocked("chat")).toBe(true);
     expect(conn.act).toBeNull();
@@ -59,7 +59,7 @@ describe("scenario 1: chat unlocked by its grant", () => {
     reg.register(descriptor, { messaging });
 
     const conn = await reg.connect("fake-telegram");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, validCredential());
     const s = conn.status();
 
     expect(s.chat).toEqual({ state: "unlocked" });
@@ -76,7 +76,7 @@ describe("scenario 1: chat unlocked by its grant", () => {
     reg.onUnlocked("chat", (c) => fired.push(c));
 
     const conn = await reg.connect("fake-telegram");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, validCredential());
 
     expect(fired).toHaveLength(1);
     expect(fired[0].id).toBe(conn.id);
@@ -89,7 +89,7 @@ describe("scenario 1: chat unlocked by its grant", () => {
     reg.register(descriptor, { messaging });
 
     const conn = await reg.connect("fake-telegram");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, validCredential());
     const received: unknown[] = [];
     hearAll(reg, async (msg) => {
       received.push(msg);
@@ -115,7 +115,7 @@ describe("scenario 2: needs-auth precision", () => {
     const conn = await reg.connect("fake-discord");
     const s = conn.status();
 
-    expect(s.chat).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
+    expect(s.chat).toEqual({ state: "needs-auth" });
   });
 
   it("act status reports needs-auth with [bot] before any grant", async () => {
@@ -127,7 +127,7 @@ describe("scenario 2: needs-auth precision", () => {
     const conn = await reg.connect("fake-discord");
     const s = conn.status();
 
-    expect(s.act).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
+    expect(s.act).toEqual({ state: "needs-auth" });
   });
 
   it("after bot import: talk and act are unlocked", async () => {
@@ -137,7 +137,7 @@ describe("scenario 2: needs-auth precision", () => {
     reg.register(descriptor, { messaging });
 
     const conn = await reg.connect("fake-discord");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", botCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, botCredential());
 
     const s = conn.status();
 
@@ -152,7 +152,7 @@ describe("scenario 2: needs-auth precision", () => {
     reg.register(descriptor, { messaging });
 
     const conn = await reg.connect("fake-discord");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", botCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, botCredential());
 
     expect(conn.isUnlocked("chat")).toBe(true);
     expect(conn.act).not.toBeNull();
@@ -169,11 +169,11 @@ describe("scenario 3: import unlocks + fires onUnlocked", () => {
     reg.register(descriptor, { messaging });
 
     const conn = await reg.connect("fake-discord");
-    expect(conn.auth.grants()["bot"]).toBe("unauthorized");
+    expect(conn.grantState()).toBe("unauthorized");
 
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", botCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, botCredential());
 
-    expect(conn.auth.grants()["bot"]).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
   });
 
   it("onUnlocked fires for talk and act after bot import", async () => {
@@ -188,7 +188,7 @@ describe("scenario 3: import unlocks + fires onUnlocked", () => {
     reg.onUnlocked("act", (c) => actFired.push(c));
 
     const conn = await reg.connect("fake-discord");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", botCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, botCredential());
 
     expect(talkFired).toHaveLength(1);
     expect(talkFired[0].id).toBe(conn.id);
@@ -206,7 +206,7 @@ describe("scenario 3: import unlocks + fires onUnlocked", () => {
     reg.onUnlocked("chat", () => count++);
 
     const conn = await reg.connect("fake-discord");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", botCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, botCredential());
 
     expect(count).toBe(1);
   });
@@ -222,12 +222,12 @@ describe("scenario 4: every grant is a fresh grant", () => {
     reg.register(descriptor, { messaging });
 
     const conn = await reg.connect("fake-discord");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", botCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, botCredential());
 
     const firstInstance = talkerFactory.instances[0];
 
     // Import a credential with different material.
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", {
+    await reg.giveGrant(conn.connectionKind, conn.id, {
       material: { token: "different-token" },
       expiresAt: "never",
     });
@@ -261,9 +261,9 @@ describe("scenario 4: every grant is a fresh grant", () => {
     );
     const conn = await reg.connect("fake-telegram");
 
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
     expect(conn.isUnlocked("chat")).toBe(false);
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
 
     expect(conn.isUnlocked("chat")).toBe(true);
   });
@@ -276,11 +276,11 @@ describe("scenario 4: every grant is a fresh grant", () => {
     const conn = await reg.connect("fake-github");
     const material = { token: "same-token" };
 
-    await reg.giveGrant(conn.connectionKind, conn.id, "user", {
+    await reg.giveGrant(conn.connectionKind, conn.id, {
       material,
       expiresAt: new Date(now.getTime() + 60_000),
     });
-    await reg.giveGrant(conn.connectionKind, conn.id, "user", {
+    await reg.giveGrant(conn.connectionKind, conn.id, {
       material: { ...material },
       expiresAt: new Date(now.getTime() + 10 * 24 * 60 * 60_000),
     });
@@ -324,7 +324,7 @@ describe("scenario 16: late onUnlocked registration", () => {
 
     // Connect and give access first, so talk is unlocked.
     const conn = await reg.connect("fake-telegram");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, validCredential());
 
     // Register the handler AFTER the connection is already unlocked.
     const fired: Connection[] = [];
@@ -344,8 +344,8 @@ describe("scenario 16: late onUnlocked registration", () => {
 
     const connA = await reg.connect("fake-telegram");
     const connB = await reg.connect("fake-signal");
-    await reg.giveGrant(connA.connectionKind, connA.id, "bot", validCredential());
-    await reg.giveGrant(connB.connectionKind, connB.id, "bot", validCredential());
+    await reg.giveGrant(connA.connectionKind, connA.id, validCredential());
+    await reg.giveGrant(connB.connectionKind, connB.id, validCredential());
 
     const fired: Connection[] = [];
     reg.onUnlocked("chat", (c) => fired.push(c));
@@ -409,7 +409,7 @@ describe("scenario 18: load() with unregistered service rows", () => {
 
     // Also mint a real connection through the registry (goes through ledger).
     const conn = await reg.connect("fake-telegram");
-    await reg.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+    await reg.giveGrant(conn.connectionKind, conn.id, validCredential());
     expect(conn.isUnlocked("chat")).toBe(true);
 
     // Create a new registry over the same ledger and load.
@@ -453,7 +453,7 @@ describe("startup capability activation barrier", () => {
     const before = makeRegistry(ledger);
     before.register(first.descriptor, first);
     const { id } = await before.connect("fake-telegram", "Telegram");
-    await before.giveGrant("fake-telegram", id, "bot", first.validCredential());
+    await before.giveGrant("fake-telegram", id, first.validCredential());
 
     const reg = makeRegistry(ledger);
     const { descriptor, messaging, talkerFactory } = makePasteTalk();

@@ -87,9 +87,7 @@ export type FeishuFault = CredentialRejected | Disconnected;
 
 /** What the Lark SDK threw or reported, as the failure it is. */
 export function feishuFault(cause: unknown): FeishuFault {
-  return isFeishuAuthError(cause)
-    ? new CredentialRejected({ grant: "app", cause })
-    : new Disconnected(cause);
+  return isFeishuAuthError(cause) ? new CredentialRejected({ cause }) : new Disconnected(cause);
 }
 
 function describe(error: unknown): string {

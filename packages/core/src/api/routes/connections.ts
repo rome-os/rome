@@ -48,7 +48,6 @@ import type {
   Connection,
   ConnectionDescriptor,
   ConnectionState,
-  GrantName,
   GrantState,
 } from "../../connections/types.js";
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
@@ -65,36 +64,41 @@ import { asChatSettings, effectiveChatRules, offeredChatRules } from "../../chat
 
 /** What a connection lets Rome do, by capability. A connection watches
  *  nothing itself: the Concierge's list overlays what a provider watches. */
-export type WireCapabilities = Record<Capability | "watch", CapabilityStatus>;
+export type WireCapabilities = Record<Capability | "watch", WireCapabilityStatus>;
+
+type WireCapabilityStatus =
+  | Exclude<CapabilityStatus, { state: "needs-auth" }>
+  | { state: "needs-auth"; missingGrants: string[] };
+
+const wireStatus = (status: CapabilityStatus): WireCapabilityStatus =>
+  status.state === "needs-auth" ? { ...status, missingGrants: [GRANT] } : status;
 
 const wireCapabilities = (status: Record<Capability, CapabilityStatus>): WireCapabilities => ({
-  ...status,
+  chat: wireStatus(status.chat),
+  act: wireStatus(status.act),
   watch: { state: "unsupported" },
 });
 
-/** The live setup that a listing shows for `(idOrKind, grant)`, or null. */
-type SetupLookup = (idOrKind: string, grant: string) => string | null;
+/** The key of a connection's one grant in what this API answers. Clients read the key from
+ *  the answer. */
+const GRANT = "access";
+const byGrant = <T>(value: T): Record<string, T> => ({ [GRANT]: value });
+
+/** The live setup that a listing shows for `idOrKind`, or null. */
+type SetupLookup = (idOrKind: string) => string | null;
 
 /** The setups a listing shows: only those that the person asking started. */
 function setupsStartedBy(manager: SetupManager | null, person: string | undefined): SetupLookup {
-  return (idOrKind, grant) => manager?.activeStartedBy(idOrKind, grant, person) ?? null;
+  return (idOrKind) => manager?.activeStartedBy(idOrKind, person) ?? null;
 }
 
-/** Per-grant active-setup ids for a connection.
+/** The active setup of a connection, by grant.
  *  `idOrKind` is the connection id for a real connection, or the connection kind
  *  for an offerable placeholder (the same key the setup route addresses).
  *  Empty when no setup that the listing shows is live. */
-function activeSetups(
-  setupOf: SetupLookup,
-  idOrKind: string,
-  grantNames: string[],
-): Record<GrantName, string> {
-  const out: Record<GrantName, string> = {};
-  for (const name of grantNames) {
-    const cid = setupOf(idOrKind, name);
-    if (cid) out[name] = cid;
-  }
-  return out;
+function activeSetups(setupOf: SetupLookup, idOrKind: string): Record<string, string> {
+  const cid = setupOf(idOrKind);
+  return cid ? byGrant(cid) : {};
 }
 
 /** What a sign-in said of its account, normalized to nulls at the boundary. */
@@ -146,10 +150,10 @@ export interface ConnectionView
    *  disconnect kept with no access. */
   state: ConnectionState | null;
   /** @deprecated Per-grant states, which apps built before `state` read. */
-  grants: Record<GrantName, GrantState>;
+  grants: Record<string, GrantState>;
   /** One entry per declared grant: the revived display, or null when the grant
    *  has no stored profile or the descriptor exposes no projection. */
-  display: Record<GrantName, GrantDisplayView | null>;
+  display: Record<string, GrantDisplayView | null>;
   capabilities: WireCapabilities;
   connect: ConnectHint | null;
   /** How the guardian connects the kind: signing in on the platform's own
@@ -158,7 +162,7 @@ export interface ConnectionView
   /** Active-setup discovery: per grant, the id of the live grant
    *  setup (if any), so a reopened dashboard re-attaches to it instead of
    *  starting a fresh one. Empty when no setup is in progress. */
-  setups: Record<GrantName, string>;
+  setups: Record<string, string>;
   /** The chat rules the connection's kind offers the guardian on its group
    *  chats, in the order the dashboard lists them. Empty for a kind that
    *  offers none, whose page then shows no chat rules. */
@@ -257,21 +261,17 @@ function buildConnectionView(
 ): ConnectionViewBase {
   const link = accountLinkOf(registry)(conn.connectionKind);
   const account = accountView(conn.connectionKind, record);
-  const grants = conn.auth.grants();
   const descriptor = registry.getDescriptor(conn.connectionKind);
 
-  const display: Record<GrantName, GrantDisplayView | null> = {};
-  for (const name of Object.keys(grants)) {
-    const said = record?.account;
-    display[name] = said
-      ? {
-          displayName: said.displayName ?? null,
-          handle: said.handle ?? null,
-          email: said.email ?? null,
-          avatarUrl: said.avatarUrl ?? null,
-        }
-      : null;
-  }
+  const said = record?.account;
+  const display: GrantDisplayView | null = said
+    ? {
+        displayName: said.displayName ?? null,
+        handle: said.handle ?? null,
+        email: said.email ?? null,
+        avatarUrl: said.avatarUrl ?? null,
+      }
+    : null;
 
   return {
     id: conn.id,
@@ -286,8 +286,8 @@ function buildConnectionView(
         }
       : {}),
     state: conn.state(),
-    grants,
-    display,
+    grants: byGrant(conn.grantState()),
+    display: byGrant(display),
     capabilities: wireCapabilities(conn.status()),
     connect: connectHint(
       registry.getDescriptor(conn.connectionKind) ?? null,
@@ -295,7 +295,7 @@ function buildConnectionView(
       conn.state(),
     ),
     connectsThrough: connectsThrough(conn.connectionKind),
-    setups: activeSetups(setupOf, conn.id, Object.keys(grants)),
+    setups: activeSetups(setupOf, conn.id),
     channel: channel?.id ?? null,
     platform: account?.platform ?? null,
     account,
@@ -308,23 +308,16 @@ function buildConnectionView(
   };
 }
 
-function buildGrantDetails(
-  conn: Connection,
-  rec: GrantValue | null,
-): Record<GrantName, GrantDetailView> {
-  const details: Record<GrantName, GrantDetailView> = {};
-  for (const name of Object.keys(conn.auth.grants())) {
-    const expiresAt = rec?.credential?.expiresAt;
-    details[name] = {
-      grantedAt: rec?.grantedAt?.toISOString() ?? null,
-      lastRenewedAt: rec?.lastRenewedAt?.toISOString() ?? null,
-      degraded: rec?.degraded
-        ? { at: rec.degraded.at.toISOString(), reason: rec.degraded.reason }
-        : null,
-      tokenExpiresAt: expiresAt && expiresAt !== "never" ? expiresAt.toISOString() : null,
-    };
-  }
-  return details;
+function buildGrantDetails(rec: GrantValue | null): Record<string, GrantDetailView> {
+  const expiresAt = rec?.credential?.expiresAt;
+  return byGrant({
+    grantedAt: rec?.grantedAt?.toISOString() ?? null,
+    lastRenewedAt: rec?.lastRenewedAt?.toISOString() ?? null,
+    degraded: rec?.degraded
+      ? { at: rec.degraded.at.toISOString(), reason: rec.degraded.reason }
+      : null,
+    tokenExpiresAt: expiresAt && expiresAt !== "never" ? expiresAt.toISOString() : null,
+  });
 }
 
 async function serializeConnection(
@@ -353,14 +346,11 @@ function placeholderView(
   descriptor: ConnectionDescriptor,
   setupOf: SetupLookup,
 ): ConnectionViewBase {
-  const grants: Record<GrantName, GrantState> = { [descriptor.grant]: "unauthorized" };
-  const display: Record<GrantName, GrantDisplayView | null> = { [descriptor.grant]: null };
-
   const messaging = registry.messagingOf(connectionKind);
 
   const capStatus = (has: unknown): CapabilityStatus => {
     if (!has) return { state: "unsupported" };
-    return { state: "needs-auth", missingGrants: [descriptor.grant] };
+    return { state: "needs-auth" };
   };
 
   return {
@@ -369,15 +359,15 @@ function placeholderView(
     label: connectionKind,
     kindLabel: descriptor.label ?? connectionKind,
     state: null,
-    grants,
-    display,
+    grants: byGrant<GrantState>("unauthorized"),
+    display: byGrant(null),
     capabilities: wireCapabilities({
       chat: capStatus(messaging),
       act: capStatus(descriptor.adapter),
     }),
     connect: connectHint(descriptor, connectionKind, null),
     connectsThrough: connectsThrough(connectionKind),
-    setups: activeSetups(setupOf, connectionKind, [descriptor.grant]),
+    setups: activeSetups(setupOf, connectionKind),
     channel: null,
     platform: null,
     account: null,
@@ -604,7 +594,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
       deps,
     );
     c.header("Cache-Control", "no-store");
-    return c.json({ connection: { ...view, grantDetails: buildGrantDetails(conn, record) } });
+    return c.json({ connection: { ...view, grantDetails: buildGrantDetails(record) } });
   });
 
   app.delete("/connections/:id", async (c) => {

@@ -149,18 +149,30 @@ describe("POST /connections/:id/grants/:name/setup", () => {
       };
       return connections.find((view) => view.connectionKind === "fake-telegram")?.setups;
     };
-    expect(await listedTo("acct-a")).toEqual({ bot: started.json.cid });
+    expect(await listedTo("acct-a")).toEqual({ access: started.json.cid });
     expect(await listedTo("acct-b")).toEqual({});
   });
 
-  it("404s when the grant declares no setup", async () => {
-    const { app } = harness();
-    const res = await app.request("/connections/fake-telegram/grants/nope/setup", {
+  it("404s when the kind declares no setup", async () => {
+    const { app, registry } = harness();
+    registry.register({ ...makePasteTalk().descriptor, connectionKind: "no-setup" });
+    const res = await app.request("/connections/no-setup/grants/access/setup", {
       method: "POST",
       headers: SAME_ORIGIN,
       body: "{}",
     });
     expect(res.status).toBe(404);
+  });
+
+  it("starts whatever name of the grant a client kept", async () => {
+    const { app } = harness();
+    const { json } = await start(app);
+    const res = await app.request("/connections/fake-telegram/grants/access/setup", {
+      method: "POST",
+      headers: SAME_ORIGIN,
+      body: "{}",
+    });
+    expect(await res.json()).toMatchObject({ cid: json.cid, reattached: true });
   });
 
   it("blocks cross-origin starts", async () => {
@@ -520,18 +532,19 @@ describe("addressed-connection targeting (#3)", () => {
     expect(account?.id).not.toBe(leftover.id);
   });
 
-  it("leaves a leftover account alone when the start names a grant with no setup", async () => {
+  it("leaves a leftover account alone when its kind has no setup", async () => {
     const { app, registry } = harness();
-    const leftover = await registry.connect("fake-telegram");
+    registry.register({ ...makePasteTalk().descriptor, connectionKind: "no-setup" });
+    const leftover = await registry.connect("no-setup");
 
-    const res = await app.request(`/connections/${leftover.id}/grants/nope/setup`, {
+    const res = await app.request(`/connections/${leftover.id}/grants/access/setup`, {
       method: "POST",
       headers: SAME_ORIGIN,
       body: "{}",
     });
 
     expect(res.status).toBe(404);
-    expect(registry.find("fake-telegram").map((conn) => conn.id)).toEqual([leftover.id]);
+    expect(registry.find("no-setup").map((conn) => conn.id)).toEqual([leftover.id]);
   });
 });
 

@@ -1,6 +1,6 @@
 // Discord connection integration. Channel contract: docs/architecture/channels.md.
 //
-// Discord is a messaging client with a single `bot` grant (a pasted bot token). The
+// Discord is a messaging client with a pasted bot token. The
 // transport core — gateway lifecycle, the inbound `Message`, slash
 // commands, send formatting — is `DiscordAdapter`
 // (packages/core/src/connections/kinds/discord/discord.ts), wrapped here so the runtime's
@@ -9,7 +9,7 @@
 // through without a projection. discord.js owns transient reconnect internally
 // (auto-resumes dropped shards); only TERMINAL failures reach `fault`:
 //   - login `TokenInvalid` / `DisallowedIntents`, or a live `invalidated`
-//     session revocation → CredentialRejected{ grant: "bot" } → runtime renews
+//     session revocation → CredentialRejected → runtime renews
 //     once, then degrades.
 //   - any other terminal gateway/websocket failure → Disconnected → runtime
 //     backs off and rebuilds.
@@ -39,7 +39,7 @@ import { DISCORD_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 const discordJs = requireOnFirstUse<typeof import("discord.js")>("discord.js");
 
-// The `bot` grant's profile — the identity the Discord API reports for the token
+// The grant's profile — the identity the Discord API reports for the token
 // (users/@me). Declared next to the material shape ({ token }); parse-then-store,
 // and the same schema re-runs on revive (fail-closed). Both fields optional so a
 // token whose users/@me identity was never captured stays sparse-but-valid.
@@ -251,7 +251,6 @@ export function makeDiscordDescriptor(
     finishesOn: "web",
     reviveProfile: (record) => reviveDiscordProfile(record),
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
-    grant: "bot",
     auth: botScheme,
   };
 }
@@ -277,18 +276,14 @@ export function discordMessaging(
         // maps the adapter's kind onto grant state vs. transport.
         onGatewayFault: ({ kind, cause }) => {
           faultSink?.(
-            kind === "credential"
-              ? new CredentialRejected({ grant: "bot", cause })
-              : new Disconnected(cause),
+            kind === "credential" ? new CredentialRejected({ cause }) : new Disconnected(cause),
           );
         },
       });
 
       const routeStartFault = (err: unknown): void => {
         faultSink?.(
-          isDiscordAuthError(err)
-            ? new CredentialRejected({ grant: "bot", cause: err })
-            : new Disconnected(err),
+          isDiscordAuthError(err) ? new CredentialRejected({ cause: err }) : new Disconnected(err),
         );
       };
 
@@ -297,7 +292,6 @@ export function discordMessaging(
         if (result.response?.status !== 401) return result;
         // The adapter has already reported it through onGatewayFault.
         throw new CredentialRejected({
-          grant: "bot",
           cause: new Error("Discord REST API rejected the bot credential"),
         });
       });

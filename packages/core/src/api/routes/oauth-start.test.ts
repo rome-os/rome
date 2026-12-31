@@ -196,7 +196,7 @@ describe("GET /oauth/shopify/start", () => {
     expect(attempt?.consumedAt).toBeInstanceOf(Date);
 
     const conn = registry.find("shopify")[0];
-    expect(conn?.auth.grants().store).toBe("authorized");
+    expect(conn?.grantState()).toBe("authorized");
     const grant = await registry.grantOf(conn!.id);
     expect(grant?.profile).toMatchObject({ login: "acme.myshopify.com" });
     expect(grant?.credential?.scopes).toEqual(["read_products", "write_products"]);

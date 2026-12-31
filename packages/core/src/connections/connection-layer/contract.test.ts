@@ -70,14 +70,9 @@ describe.each(
     const { registry, connections } = start();
     const connect = async (which: "first" | "second") => {
       const { credential, profile } = service.account(which);
-      const connection = await registry.giveGrant(
-        kind,
-        undefined,
-        descriptor.grant,
-        credential,
-        profile,
-        { newConnection: true },
-      );
+      const connection = await registry.giveGrant(kind, undefined, credential, profile, {
+        newConnection: true,
+      });
       return connection.id;
     };
     const run = (over: Partial<ToolCall> = {}) =>

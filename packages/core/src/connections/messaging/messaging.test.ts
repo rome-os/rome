@@ -101,9 +101,9 @@ describe("Messaging", () => {
     const connection = await registry.connect("fake-telegram");
     const messaging = messagingOver(registry);
     const chats = messaging.feature(messaging.accountOf(connection), "chats")!;
-    await registry.giveGrant("fake-telegram", connection.id, "bot", fx.validCredential());
+    await registry.giveGrant("fake-telegram", connection.id, fx.validCredential());
     fx.talkerFactory.instances.at(-1)!.chats = {
-      list: () => Effect.fail(new CredentialRejected({ grant: "bot" })),
+      list: () => Effect.fail(new CredentialRejected()),
     };
     await expect(settled(chats.list({ limit: 1 }))).rejects.toBeInstanceOf(CredentialRejected);
     await expect.poll(() => connection.state()).toBe("broken");

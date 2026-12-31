@@ -26,7 +26,6 @@ import type { AccountStatus, AnyMessagingClient } from "./messaging/adapter.js";
 import type { Pull } from "./pull.js";
 
 export type ConnectionId = string; // opaque; minted with crypto.randomUUID()
-export type GrantName = string;
 export type Capability = "chat" | "act";
 export type SecretRecord = Record<string, string>;
 /**
@@ -73,11 +72,6 @@ export type GrantState = "unauthorized" | "authorized" | "degraded";
 
 /** A messaging client as its callers see it: receiving is the registry's. */
 export type LiveMessagingClient = Omit<AnyMessagingClient, "receive">;
-
-/** Per-grant view of a connection's authority. */
-export interface AuthState {
-  grants(): Record<GrantName, GrantState>;
-}
 
 /**
  * The credential record both sub-problems agree on. Opaque to
@@ -149,7 +143,7 @@ export interface CapabilityDegradation {
 
 export type CapabilityStatus =
   | { state: "unlocked"; degradation?: CapabilityDegradation }
-  | { state: "needs-auth"; missingGrants: GrantName[] }
+  | { state: "needs-auth" }
   | { state: "unsupported" };
 
 /**
@@ -172,7 +166,7 @@ export interface Connection {
   readonly scopes?: readonly string[];
   /** When it was made. A disconnect ends it, and connecting again makes another. */
   readonly createdAt: Date;
-  readonly auth: AuthState;
+  grantState(): GrantState;
   /**
    * Broken when the grant is degraded, working when it is authorized. Null
    * while it is unauthorized: a disconnect ends the connection, so only one
@@ -344,9 +338,6 @@ interface KindDeclaration {
    *  `<connections>` header, connected or not: what Rome can do with it and what
    *  it cannot. The words people read are its `about`. */
   agentSummary: string;
-  /** The name of the connection's one grant: the key the dashboard, the setup
-   *  routes and the ledger know it by. */
-  grant: GrantName;
   /** Revive a grant's stored opaque profile record: re-parse it with this
    *  connection kind's own schema, then map it through the connection kind's pure display
    *  function. Fail-closed — a record that no longer matches the schema throws

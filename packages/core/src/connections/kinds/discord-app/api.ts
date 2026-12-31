@@ -75,8 +75,7 @@ const call = defineTool({
       Effect.catchTags({
         NotSent: ({ message }) =>
           Effect.succeed(toolError(`The call was not sent to Discord: ${message}.`)),
-        DiscordAppCredentialRefused: (cause) =>
-          Effect.fail(new CredentialRejected({ grant: "bot", cause })),
+        DiscordAppCredentialRefused: (cause) => Effect.fail(new CredentialRejected({ cause })),
       }),
     );
   }),

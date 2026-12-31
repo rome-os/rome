@@ -279,9 +279,7 @@ export class SlackAppAdapter {
   #run<A>(effect: Effect.Effect<A, unknown, SlackServices>): Promise<A> {
     if (this.#stopped) return Promise.reject(new Error(STOPPED));
     const credentialed = Effect.mapError(effect, (error) =>
-      error instanceof SlackCredentialRefused
-        ? new CredentialRejected({ grant: "bot", cause: error })
-        : error,
+      error instanceof SlackCredentialRefused ? new CredentialRejected({ cause: error }) : error,
     );
     return this.#fork(credentialed).catch((error: unknown) => {
       throw this.#stopped ? new Error(STOPPED) : error;

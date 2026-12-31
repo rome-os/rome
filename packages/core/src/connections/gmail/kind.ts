@@ -17,7 +17,6 @@ const schema = z
   .strict();
 
 export const gmailKind: OAuthKind = {
-  grant: "user",
   profile: accountProfile(schema, (profile) => ({
     displayName: profile.displayName,
     // Google mints no handle.

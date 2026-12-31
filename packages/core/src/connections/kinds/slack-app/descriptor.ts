@@ -265,7 +265,6 @@ export interface SlackAppDescriptorDeps {
  *  approving again. */
 const needsApproval = () =>
   new CredentialRejected({
-    grant: "bot",
     cause: new SlackCredentialRefused({ code: "not_authed", message: REAPPROVE_FOR_GATEWAY }),
   });
 
@@ -351,7 +350,6 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     // installation of it, whichever bot user a reinstall gives.
     knowsAgain: (recorded, signedIn) => !!recorded.teamId && recorded.teamId === signedIn.teamId,
     accountText: slackAppAccountText,
-    grant: "bot",
     serviceId: "slack",
     agentSummary:
       "Reads channels and threads and sends messages as Rome's own Slack app, only in the channels it was added to and its direct messages.",
@@ -430,7 +428,7 @@ export function slackAppMessaging(deps: SlackAppDescriptorDeps): MessagingAdapte
               code: "app_uninstalled",
               message: "Rome Cloud no longer holds this Slack workspace for this Rome.",
             });
-            return rejected(new CredentialRejected({ grant: "bot", cause }));
+            return rejected(new CredentialRejected({ cause }));
           }
           if (connected.depositKey === depositKey) return;
           depositKey = connected.depositKey;
@@ -472,7 +470,7 @@ export function slackAppMessaging(deps: SlackAppDescriptorDeps): MessagingAdapte
               Effect.sync(() => {
                 onFault = ({ kind, cause }) => {
                   if (kind === "credential") {
-                    rejected(new CredentialRejected({ grant: "bot", cause }));
+                    rejected(new CredentialRejected({ cause }));
                   } else {
                     Deferred.doneUnsafe(failed, Effect.fail(new Disconnected(cause)));
                   }

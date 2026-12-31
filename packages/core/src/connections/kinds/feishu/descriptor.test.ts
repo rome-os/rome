@@ -201,11 +201,10 @@ describe("where the tools reach an app", () => {
 });
 
 describe("feishu descriptor shape", () => {
-  it("declares one `app` grant and a talker needing it", () => {
+  it("declares its tools and a talker", () => {
     const desc = makeDescriptor(new FakeLarkChannel());
     const tools = desc.adapter!.tools("c1");
     expect(desc.connectionKind).toBe("feishu");
-    expect(desc.grant).toBe("app");
     expect(tools.map((tool) => tool.name)).toEqual([
       "scopes.list",
       "document.read",
@@ -256,9 +255,9 @@ describe("feishu talk lifecycle", () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(makeDescriptor(channel), { messaging: messagingOf(channel) });
     const conn = await registry.connect("feishu");
-    expect(conn.status().chat).toEqual({ state: "needs-auth", missingGrants: ["app"] });
+    expect(conn.status().chat).toEqual({ state: "needs-auth" });
 
-    await registry.giveGrant(conn.connectionKind, conn.id, "app", validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
     await flush();
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     expect(channel.connected).toBe(true);
@@ -348,14 +347,13 @@ function buildTalker(channel: FakeLarkChannel): { talker: DrivenTalker; faults: 
 }
 
 describe("feishu Talker fault mapping", () => {
-  it("maps a bad-credential connect at start to CredentialRejected{ grant: 'app' }", async () => {
+  it("maps a bad-credential connect at start to CredentialRejected", async () => {
     const channel = new FakeLarkChannel();
     channel.connectError = new LarkChannelError("permission_denied", "denied");
     const h = buildTalker(channel);
     await flush();
     expect(h.faults).toHaveLength(1);
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
-    expect((h.faults[0] as CredentialRejected).grant).toBe("app");
   });
 
   it("maps a transport error event to Disconnected", async () => {
@@ -369,7 +367,7 @@ describe("feishu Talker fault mapping", () => {
     expect(h.faults[0]).not.toBeInstanceOf(CredentialRejected);
   });
 
-  it("maps an auth error event to CredentialRejected{ grant: 'app' }", async () => {
+  it("maps an auth error event to CredentialRejected", async () => {
     const channel = new FakeLarkChannel();
     const h = buildTalker(channel);
     await flush();
@@ -377,7 +375,6 @@ describe("feishu Talker fault mapping", () => {
     await flush();
     expect(h.faults).toHaveLength(1);
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
-    expect((h.faults[0] as CredentialRejected).grant).toBe("app");
   });
 });
 
@@ -441,7 +438,7 @@ describe("feishu app-auth fault drives renew-once-then-degrade", () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(makeDescriptor(channel), { messaging: messagingOf(channel) });
     const conn = await registry.connect("feishu");
-    await registry.giveGrant(conn.connectionKind, conn.id, "app", validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
     await flush();
     expect(conn.status().chat).toEqual({ state: "unlocked" });
 
@@ -449,15 +446,15 @@ describe("feishu app-auth fault drives renew-once-then-degrade", () => {
     await flush();
 
     expect(conn.isUnlocked("chat")).toBe(false);
-    expect(conn.status().chat).toEqual({ state: "needs-auth", missingGrants: ["app"] });
-    expect(conn.auth.grants().app).toBe("degraded");
+    expect(conn.status().chat).toEqual({ state: "needs-auth" });
+    expect(conn.grantState()).toBe("degraded");
 
     let reUnlocked: Connection | null = null;
     registry.onUnlocked("chat", (c) => {
       reUnlocked = c;
     });
     channel.connectError = null;
-    await registry.giveGrant(conn.connectionKind, conn.id, "app", {
+    await registry.giveGrant(conn.connectionKind, conn.id, {
       material: { appId: "cli_x", appSecret: "fresh", domain: "feishu" },
       expiresAt: "never",
     });

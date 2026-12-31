@@ -170,7 +170,6 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
         const { id } = await registry.giveGrant(
           kind,
           over.id,
-          "user",
           {
             material: { accessToken: over.token ?? "token", refreshToken: "r" },
             expiresAt: "never",

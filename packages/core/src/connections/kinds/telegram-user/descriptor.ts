@@ -16,7 +16,7 @@
 // GramJS owns transient reconnection (connectionRetries); only TERMINAL failures
 // reach `fault`:
 //   - a 401 / AUTH_KEY_UNREGISTERED / SESSION_REVOKED (at start, or observed by
-//     the in-epoch session probe) → CredentialRejected{ grant: "session" } →
+//     the in-epoch session probe) → CredentialRejected →
 //     only a new sign-in fixes it, so the grant degrades.
 //   - any other terminal transport failure → Disconnected → runtime backs off
 //     and rebuilds.
@@ -311,9 +311,7 @@ export interface TelegramUserDeps {
 
 /** `error`, as a refused credential when Telegram refused the session. */
 const refusalOr = (error: Error): Error =>
-  isTelegramUserSessionRejected(error)
-    ? new CredentialRejected({ grant: "session", cause: error })
-    : error;
+  isTelegramUserSessionRejected(error) ? new CredentialRejected({ cause: error }) : error;
 
 /** Build the Telegram-user descriptor. */
 export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): ConnectionDescriptor {
@@ -330,7 +328,6 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
     finishesOn: "web",
     reviveProfile: (record) => reviveTelegramUserProfile(record),
     accountIdOf: (record) => (typeof record.userId === "string" && record.userId) || null,
-    grant: "session",
     auth: session,
   };
 }

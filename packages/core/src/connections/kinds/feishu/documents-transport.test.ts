@@ -79,9 +79,7 @@ describe("Feishu document reads with the real SDK and loopback HTTP", () => {
           appId: `cli_rejected_${code}_${status}`,
         });
         try {
-          await expect(actor.invoke(...call)).rejects.toEqual(
-            new CredentialRejected({ grant: "app" }),
-          );
+          await expect(actor.invoke(...call)).rejects.toEqual(new CredentialRejected());
           expect(h.requests).toHaveLength(1);
         } finally {
           actor.close();

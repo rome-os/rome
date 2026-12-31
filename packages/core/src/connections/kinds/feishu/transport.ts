@@ -113,7 +113,7 @@ export function responseError(
     code === 99991668 ||
     code === 99991671
   ) {
-    return new CredentialRejected({ grant: "app" });
+    return new CredentialRejected();
   }
   if (!documentRead && code !== undefined) {
     if ([131006, 191002, 230002, 193002, 194001, 970003, 1254302, 1254304, 1310213].includes(code))
@@ -161,7 +161,7 @@ export function requestFailure(
     const mapped = responseError(response.data.response.data, documentRead);
     if (mapped instanceof CredentialRejected || mapped.reason !== "provider_unavailable")
       return mapped;
-    if (documentRead && status === 401) return new CredentialRejected({ grant: "app" });
+    if (documentRead && status === 401) return new CredentialRejected();
     if (!documentRead) {
       if (status === 403) return new ProviderOperationError("provider_resource_denied");
       if (status === 404) return new ProviderOperationError("provider_not_found");

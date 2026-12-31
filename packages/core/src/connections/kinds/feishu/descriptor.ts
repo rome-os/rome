@@ -15,7 +15,7 @@
 //
 // Fault mapping: the running connection is one Effect, which ends by failing:
 // when it cannot open, or once Feishu reports an error. A tenant-access-token
-// auth failure (`isFeishuAuthError`) is a CredentialRejected{ grant: "app" };
+// auth failure (`isFeishuAuthError`) is a CredentialRejected;
 // every other failure is a Disconnected. Stopping the client interrupts it.
 
 import { Data, Effect } from "effect";
@@ -533,7 +533,6 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
       return appId && botName ? `${botName} (${appId})` : appId;
     },
     accountIdOf: (record) => (typeof record.appId === "string" && record.appId) || null,
-    grant: "app",
     serviceId: "feishu",
     adapter: feishuServiceAdapter(
       { requestAccess: connect, renewAccess: (_address, credential) => guardianOnly(credential) },
@@ -630,9 +629,7 @@ export function feishuMessaging(deps: FeishuDescriptorDeps): MessagingAdapter {
           promised(() => adapter.send(chatId, msg)).pipe(
             // A tenant-access-token failure from send is a refused credential.
             Effect.mapError((error) =>
-              isFeishuAuthError(error)
-                ? new CredentialRejected({ grant: "app", cause: error })
-                : error,
+              isFeishuAuthError(error) ? new CredentialRejected({ cause: error }) : error,
             ),
           ),
       };

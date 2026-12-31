@@ -125,7 +125,6 @@ beforeEach(async () => {
     await registry.giveGrant(
       KIND,
       undefined,
-      "session",
       { material: telegramUserMaterialFromSettings(settings), expiresAt: "never" },
       { userId },
       { newConnection: true },

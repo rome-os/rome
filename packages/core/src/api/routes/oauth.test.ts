@@ -141,7 +141,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     // carries the non-secret grant outcome (identity + scopes).
     const conn = registry.find("github")[0];
     expect(conn).toBeDefined();
-    expect(conn.auth.grants().user).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
     const grant = await registry.grantOf(conn.id);
     expect(grant?.profile).toEqual({ login: "octocat" });
     expect(grant?.credential?.scopes).toEqual(["repo", "read:org"]);
@@ -177,7 +177,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     expect(res.status).toBe(200);
     const conn = registry.find("google")[0];
     expect(conn).toBeDefined();
-    expect(conn.auth.grants().user).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
   });
 
   it("reads a trusted-loopback guardian's redeem as a connect, which adds another account", async () => {
@@ -272,7 +272,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
 
     expect(res.status).toBe(502);
     const conn = registry.find("github")[0];
-    expect(conn?.auth.grants().user).not.toBe("authorized");
+    expect(conn?.grantState()).not.toBe("authorized");
     expect(syncProviderTokenFile).not.toHaveBeenCalled();
     expect(syncGithubShellIntegrationForProvider).not.toHaveBeenCalled();
   });
@@ -289,7 +289,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     const res = await postRedeem(makeDeps(registry));
 
     expect(res.status).toBe(502);
-    expect(registry.find("github")[0]?.auth.grants().user).not.toBe("authorized");
+    expect(registry.find("github")[0]?.grantState()).not.toBe("authorized");
     expect(syncProviderTokenFile).not.toHaveBeenCalled();
   });
 

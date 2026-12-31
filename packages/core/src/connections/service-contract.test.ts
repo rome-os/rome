@@ -17,7 +17,6 @@ const CONTRACT = {
     connectionKind: true,
     label: true,
     agentSummary: true,
-    grant: true,
     reviveProfile: true,
     onDisconnect: true,
     added: true,

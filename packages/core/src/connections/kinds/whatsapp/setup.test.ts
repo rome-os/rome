@@ -169,14 +169,14 @@ describe("WhatsApp setup discovery", () => {
       registry: makeRegistry(),
     });
 
-    const started = await manager.start({ connectionKind: "whatsapp" }, "session");
+    const started = await manager.start({ connectionKind: "whatsapp" });
     expect(started.reattached).toBe(false);
     // The pairing attempt is in flight at once, and discoverable at its state.
-    expect(manager.activeFor("whatsapp", "session")).toBe(started.cid);
+    expect(manager.activeFor("whatsapp")).toBe(started.cid);
     expect(manager.state(started.cid)?.status).toBe("presenting");
 
     // A duplicate start re-attaches instead of spawning a second socket.
-    const again = await manager.start({ connectionKind: "whatsapp" }, "session");
+    const again = await manager.start({ connectionKind: "whatsapp" });
     expect(again.reattached).toBe(true);
     expect(again.cid).toBe(started.cid);
   });

@@ -73,10 +73,9 @@ interface CoreIo {
   commitCredit?: CommitCreditCardPort;
 }
 
-/** What a setup start names: as `POST /api/connections/:idOrKind/grants/:grant/setup` takes it. */
+/** What a setup start names: as `POST /api/connections/:idOrKind/start` takes it. */
 export interface SetupStartRequest {
   idOrKind: string;
-  grant: string;
   force?: boolean;
   /** The dashboard origin the card was pressed on, as the setup route takes it. */
   returnOrigin?: string;
@@ -92,7 +91,6 @@ interface ConnectionStatus {
   /** Null for a kind the guardian never connected. */
   id: string | null;
   connectionKind: string;
-  grants: Record<string, unknown>;
   kindLabel?: string;
   state: "working" | "broken" | null;
   connect: { url: string | null; available: boolean; unavailableReason: string | null } | null;
@@ -105,16 +103,14 @@ const allWork = (ofKind: readonly ConnectionStatus[]) =>
 /**
  * The setup the Connections page's button starts for a kind that does not
  * work: Reconnect on a broken connection, which starts afresh, else Connect on
- * the kind, or on the one connection it lists. Null when no listing names a grant.
+ * the kind, or on the one connection it lists.
  */
 function setupTarget(ofKind: readonly ConnectionStatus[]): SetupStartRequest | null {
   const chosen =
     ofKind.find((c) => c.state === "broken") ?? ofKind.find((c) => c.id === null) ?? ofKind[0];
-  const grant = chosen ? Object.keys(chosen.grants ?? {})[0] : undefined;
-  if (!chosen || !grant) return null;
+  if (!chosen) return null;
   return {
     idOrKind: chosen.id ?? chosen.connectionKind,
-    grant,
     force: chosen.state === "broken",
   };
 }

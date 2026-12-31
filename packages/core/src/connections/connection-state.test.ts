@@ -21,7 +21,7 @@ async function connected() {
   const fx = makePasteTalk();
   registry.register(fx.descriptor, fx);
   const conn = await registry.connect("fake-telegram");
-  await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+  await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
   return { registry, fx, conn };
 }
 
@@ -34,13 +34,13 @@ describe("connection state", () => {
   it("is broken when the platform rejects the grant, and working once fixed", async () => {
     const { registry, fx, conn } = await connected();
 
-    await expect(
-      calling(conn, () => Effect.fail(new CredentialRejected({ grant: "bot" }))),
-    ).rejects.toBeInstanceOf(CredentialRejected);
+    await expect(calling(conn, () => Effect.fail(new CredentialRejected()))).rejects.toBeInstanceOf(
+      CredentialRejected,
+    );
     await flush();
     expect(conn.state()).toBe("broken");
 
-    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+    await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
     expect(conn.state()).toBe("working");
   });
 

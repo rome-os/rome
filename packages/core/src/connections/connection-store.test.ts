@@ -59,10 +59,10 @@ describe("ConnectionStore", () => {
       });
       registry.register(makePasteTalk().descriptor);
       copying(registry, copies);
-      const conn = await registry.giveGrant("fake-telegram", undefined, "bot", credential);
+      const conn = await registry.giveGrant("fake-telegram", undefined, credential);
       copies.nextSyncError = new Error("disk full");
 
-      await registry.giveGrant("fake-telegram", conn.id, "bot", {
+      await registry.giveGrant("fake-telegram", conn.id, {
         material: { token: "t2" },
         expiresAt: "never",
       });
@@ -82,7 +82,7 @@ describe("ConnectionStore", () => {
       });
       registry.register(makePasteTalk().descriptor);
       copying(registry, copies);
-      const conn = await registry.giveGrant("fake-telegram", undefined, "bot", credential);
+      const conn = await registry.giveGrant("fake-telegram", undefined, credential);
 
       await registry.getRepository().update(conn.id, (current) => ({
         ...current,
@@ -104,7 +104,7 @@ describe("ConnectionStore", () => {
       });
       registry.register(makePasteTalk().descriptor);
       copying(registry, copies);
-      const conn = await registry.giveGrant("fake-telegram", undefined, "bot", credential);
+      const conn = await registry.giveGrant("fake-telegram", undefined, credential);
       const store = registry.getRepository();
       const kept = await store.get(conn.id);
       if (!kept) throw new Error("not kept");
@@ -132,7 +132,7 @@ describe("ConnectionStore", () => {
       });
       registry.register(makePasteTalk().descriptor);
       copying(registry, copies);
-      const conn = await registry.giveGrant("fake-telegram", undefined, "bot", credential);
+      const conn = await registry.giveGrant("fake-telegram", undefined, credential);
       expect(copies.syncs).toHaveLength(1);
 
       await registry.remove(conn.id);
@@ -173,7 +173,7 @@ describe("ConnectionStore", () => {
       });
       first.register(makePasteTalk().descriptor);
       copying(first, makeCopiesRecorder());
-      await first.giveGrant("fake-telegram", undefined, "bot", credential);
+      await first.giveGrant("fake-telegram", undefined, credential);
 
       const second = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
@@ -184,8 +184,8 @@ describe("ConnectionStore", () => {
       copying(second, { sync: () => new Promise<void>(() => {}), clear: async () => {} });
       await second.load();
 
-      expect(second.find("fake-telegram")[0].auth.grants().bot).toBe("authorized");
-      const other = await second.giveGrant("other", undefined, "bot", credential);
+      expect(second.find("fake-telegram")[0].grantState()).toBe("authorized");
+      const other = await second.giveGrant("other", undefined, credential);
       await second.disconnect(other.id);
     } finally {
       db.close();
@@ -218,7 +218,7 @@ describe("ConnectionStore", () => {
       });
       first.register(makePasteTalk().descriptor);
       copying(first, makeCopiesRecorder());
-      await first.giveGrant("fake-telegram", undefined, "bot", credential, { botId: "1" });
+      await first.giveGrant("fake-telegram", undefined, credential, { botId: "1" });
 
       const copies = makeCopiesRecorder();
       const second = new ConnectionRegistry({
@@ -249,8 +249,8 @@ describe("ConnectionStore", () => {
       for (const connectionKind of ["one", "two"])
         registry.register({ ...makePasteTalk().descriptor, connectionKind });
       copying(registry, copies, ["one", "two"]);
-      const first = await registry.giveGrant("one", undefined, "bot", credential, { n: 1 });
-      const second = await registry.giveGrant("two", undefined, "bot", credential, { n: 2 });
+      const first = await registry.giveGrant("one", undefined, credential, { n: 1 });
+      const second = await registry.giveGrant("two", undefined, credential, { n: 2 });
       const [a, b] = [1, 2].map((n) => ({ material: { token: "t" }, profile: { n } }));
       expect(synced).toEqual([[a], [a, b]]);
 

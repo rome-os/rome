@@ -54,7 +54,6 @@ function harness(
     connectionKind: "fake-docs",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    grant: "account",
     reviveProfile: (profile) => ({
       displayName: String(profile.displayName),
       handle: undefined,
@@ -109,7 +108,6 @@ async function connect(h: ReturnType<typeof harness>, label: string, another = f
   await h.registry.giveGrant(
     "fake-docs",
     connection.id,
-    "account",
     { material: { token: `${label}-token` }, expiresAt: "never" },
     { displayName: label },
   );

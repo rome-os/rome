@@ -271,7 +271,7 @@ describe("importProviderBundle records the grant profile", () => {
     const registry2 = makeRegistry(db);
     await registry2.load();
     await registry2.renewExpiring(60_000);
-    expect(registry2.find("google")[0].auth.grants().user).toBe("degraded");
+    expect(registry2.find("google")[0].grantState()).toBe("degraded");
     // The degrade wrote state + reason only — the profile is untouched.
     const rec = await grantProfile(registry2, "google");
     expect(rec?.profile).toEqual({ displayName: "u", email: "u@g.com" });
@@ -345,12 +345,12 @@ describe("which Notion account signed in", () => {
   });
 });
 
-const BUNDLES: Array<[OAuthProvider, string, OAuthTokenBundle]> = [
-  ["github", "user", { accessToken: "gho_a" }],
-  ["google", "user", { accessToken: "ya29.a", refreshToken: "1//r" }],
+const BUNDLES: Array<[OAuthProvider, OAuthTokenBundle]> = [
+  ["github", { accessToken: "gho_a" }],
+  ["google", { accessToken: "ya29.a", refreshToken: "1//r" }],
 ];
 
-describe.each(BUNDLES)("importProviderBundle [%s]", (provider, grant, bundle) => {
+describe.each(BUNDLES)("importProviderBundle [%s]", (provider, bundle) => {
   it("mints a connection and imports the grant on first call", async () => {
     const registry = makeRegistry(freshDb());
     expect(registry.find(provider)).toHaveLength(0);
@@ -360,7 +360,7 @@ describe.each(BUNDLES)("importProviderBundle [%s]", (provider, grant, bundle) =>
 
     const conn = registry.find(provider)[0];
     expect(conn).toBeDefined();
-    expect(conn.auth.grants()[grant]).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
   });
 
   it("reuses the existing connection on re-import (idempotent — no duplicate)", async () => {
@@ -368,7 +368,7 @@ describe.each(BUNDLES)("importProviderBundle [%s]", (provider, grant, bundle) =>
     await importProviderBundle(registry, provider, bundle, { subject: "42" });
     await importProviderBundle(registry, provider, bundle, { subject: "42" });
     expect(registry.find(provider)).toHaveLength(1);
-    expect(registry.find(provider)[0].auth.grants()[grant]).toBe("authorized");
+    expect(registry.find(provider)[0].grantState()).toBe("authorized");
   });
 
   it("no-ops when the bundle carries no token", async () => {

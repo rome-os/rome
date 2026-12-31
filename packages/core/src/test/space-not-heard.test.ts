@@ -78,7 +78,7 @@ async function rome() {
   ports.inbound!.subscribe(async (event) => void heard.push(event.message.text));
   if (registry.find(DISCORD_APP_KIND).length === 0) {
     const connection = await registry.connect(DISCORD_APP_KIND);
-    await registry.giveGrant(DISCORD_APP_KIND, connection.id, "bot", {
+    await registry.giveGrant(DISCORD_APP_KIND, connection.id, {
       material: { depositKey: KEY, botId: BOT, botUsername: "Rome" },
       expiresAt: "never",
     });

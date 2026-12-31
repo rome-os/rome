@@ -210,7 +210,6 @@ export interface EmailAutoConnectRegistry {
   giveGrant(
     connectionKind: string,
     connectionId: string | undefined,
-    grant: string,
     credential: Credential,
     profile: ProfileRecord | undefined,
     opts: { wanted: () => Promise<boolean> },
@@ -219,7 +218,7 @@ export interface EmailAutoConnectRegistry {
 
 /**
  * Connect email without the guardian's Connect click: provision the inbox and
- * grant the `inbox` grant, the same terminal write the setup makes.
+ * grant it, the same terminal write the setup makes.
  *
  * Resolves `false` and provisions nothing when the instance has ever had email:
  * an email connection exists in any grant state, or the email settings row
@@ -245,7 +244,7 @@ export async function autoConnectEmail(deps: {
     // The provision ran outside the grant's turn, so the guardian can have
     // connected, and even removed, email meanwhile: checked again in the turn
     // the setup's grant runs in, which writes the settings row only then.
-    await deps.registry.giveGrant("email", undefined, "inbox", credential, profile, {
+    await deps.registry.giveGrant("email", undefined, credential, profile, {
       wanted: async () => {
         if (await hasHadEmail()) return false;
         await enableEmail(deps.settings);
@@ -285,7 +284,6 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
       "Rome's own address, which people write to and Rome answers. It is not the guardian's mailbox.",
     reviveProfile: (record) => reviveEmailProfile(record),
     accountIdOf: (record) => (typeof record.address === "string" && record.address) || null,
-    grant: "inbox",
     auth: inboxScheme,
   };
 }

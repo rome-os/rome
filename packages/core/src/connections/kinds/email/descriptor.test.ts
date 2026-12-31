@@ -427,7 +427,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
       messaging: emailMessaging(makeDeps(makeProvider())),
     });
     const conn = await registry.connect("email");
-    expect(conn.status().chat).toEqual({ state: "needs-auth", missingGrants: ["inbox"] });
+    expect(conn.status().chat).toEqual({ state: "needs-auth" });
     expect(conn.isUnlocked("chat")).toBe(false);
   });
 
@@ -438,7 +438,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
       messaging: emailMessaging(makeDeps(provider)),
     });
     const conn = await registry.connect("email");
-    await registry.giveGrant(conn.connectionKind, conn.id, "inbox", validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     const received: ChannelMessage[] = [];
@@ -464,7 +464,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
       messaging: emailMessaging(makeDeps(provider)),
     });
     const conn = await registry.connect("email");
-    await registry.giveGrant(conn.connectionKind, conn.id, "inbox", validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
     const raw = JSON.stringify(buildEvent());
     const result = await registry.ingest(conn.id, {
       rawBody: raw,
@@ -474,7 +474,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
     await flush();
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
-    expect(conn.auth.grants().inbox).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
 
     const next = (await registry.ingest(conn.id, { rawBody: raw, signature: sign(raw) })) as {
       status: string;

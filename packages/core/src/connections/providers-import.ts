@@ -88,7 +88,7 @@ export async function importProviderBundle(
   const credential = credentialFromBundle(bundle);
   if (!credential) return false;
 
-  const { complete, grant } = oauthKindOf(provider);
+  const { complete } = oauthKindOf(provider);
   let profile =
     account !== undefined ? grantProfileFromBundle(provider, bundle, account) : undefined;
   if (profile && complete)
@@ -99,7 +99,6 @@ export async function importProviderBundle(
   await registry.giveGrant(
     provider,
     undefined,
-    grant,
     credential,
     profile,
     opts.signIn ? { signIn: true } : {},

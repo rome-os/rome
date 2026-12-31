@@ -32,8 +32,8 @@ function appWith(
       discordApis: new Map(execute ? [["discord-1", execute]] : []),
       setupManager: opts.activeSetup
         ? ({
-            activeFor: (idOrKind: string, grant: string) =>
-              idOrKind === SETUP_KEYS[opts.activeSetup!] && grant === "bot" ? "setup-1" : null,
+            activeFor: (idOrKind: string) =>
+              idOrKind === SETUP_KEYS[opts.activeSetup!] ? "setup-1" : null,
           } as NonNullable<ApiDeps["setupManager"]>)
         : undefined,
       connectionRegistry:
@@ -108,7 +108,7 @@ describe("Discord CLI loopback broker routes", () => {
 
   it("reports a credential rejection from the bot", async () => {
     const response = await appWith(async () => {
-      throw new CredentialRejected({ grant: "bot" });
+      throw new CredentialRejected();
     }).request("/_internal/discord/auth");
 
     expect(response.status).toBe(401);
@@ -351,8 +351,7 @@ describe("Discord CLI loopback broker routes", () => {
       const response = await discordCliRoutes(
         {
           setupManager: {
-            activeFor: (idOrKind: string, grant: string) =>
-              idOrKind === "discord" && grant === "bot" ? "setup-1" : null,
+            activeFor: (idOrKind: string) => (idOrKind === "discord" ? "setup-1" : null),
           } as NonNullable<ApiDeps["setupManager"]>,
           discordApis: apisOf(invoked),
           connectionRegistry: {

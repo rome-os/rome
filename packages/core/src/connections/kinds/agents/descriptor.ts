@@ -256,7 +256,7 @@ const poll = Effect.fnUntraced(function* (
           // list still takes is refused by the message endpoint alone, which
           // renewing cannot change, so it is retried like any failure.
           if (isRejectedToken(error) && (yield* tokenRefused(client))) {
-            return yield* Effect.fail(new CredentialRejected({ grant: "cloud", cause: error }));
+            return yield* Effect.fail(new CredentialRejected({ cause: error }));
           }
           failures++;
           const retryInMs = Math.min(POLL_INTERVAL_MS * 2 ** failures, MAX_BACKOFF_MS);
@@ -336,7 +336,6 @@ export function makeAgentsDescriptor(client: AgentMessagingClient): ConnectionDe
     reviveProfile: (record) => reviveAgentsProfile(record),
     // The agent Rome Cloud assigned this Rome.
     accountIdOf: (record) => (typeof record.agentId === "string" && record.agentId) || null,
-    grant: "cloud",
     auth: agentsScheme(client),
   };
 }
