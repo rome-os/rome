@@ -61,6 +61,7 @@ test("a file path that starts the draft keeps its slash", async ({ page }) => {
   await box.fill("/etc/hosts looks wrong");
   await page.getByRole("button", { name: "Add to message" }).click();
   await page.getByRole("menuitem", { name: "Slash commands" }).click();
+  await expect(page.getByText(LIST)).toBeVisible();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Remove skill" })).toBeVisible();
