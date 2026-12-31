@@ -2,6 +2,8 @@
 // agents then read of it. The setups, the ledger and the registry run for real, and
 // each platform is a stand-in. What an account's tools do is in contract.test.ts.
 
+import { existsSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { eq } from "drizzle-orm";
 import { connectionGrants } from "../../db/schema.js";
@@ -9,7 +11,7 @@ import { setInstanceTokenInMemory } from "../../instance/instance-identity.js";
 import { ACCOUNT_CASES, type AccountCase, type Who } from "../../test/account-cases.js";
 import { connectionsWorld } from "../../test/connections-world.js";
 import { createTestDb } from "../../test/db.js";
-import { registerEveryKind } from "../../test/every-kind.js";
+import { OAUTH_PROVIDERS } from "../oauth/oauth-providers.js";
 
 const HOUR = 3_600_000;
 
@@ -65,10 +67,14 @@ async function rome(each: AccountCase) {
   };
 }
 
-it("has a case for every service that Rome registers", () => {
-  const kinds = ["line"]; // Registered only behind its gate.
-  registerEveryKind({ register: ({ connectionKind }) => void kinds.push(connectionKind) });
-  expect(ACCOUNT_CASES.map(({ kind }) => kind).sort()).toEqual(kinds.sort());
+it("has a case for every service", () => {
+  const folder = fileURLToPath(new URL("../kinds", import.meta.url));
+  const kinds = readdirSync(folder)
+    .filter((name) => existsSync(`${folder}/${name}/descriptor.ts`))
+    .map((name) => name.replaceAll("-", "_"));
+  expect(ACCOUNT_CASES.map(({ kind }) => kind).sort()).toEqual(
+    [...kinds, ...OAUTH_PROVIDERS].sort(),
+  );
 });
 
 describe.each(
@@ -94,37 +100,34 @@ describe.each(
     await reads({ [await connect("first")]: "first", [await connect("second")]: "second" });
   });
 
-  it.runIf(each.renews === true)(
-    "is renewed before its access ends, or shows as broken",
-    async () => {
-      const id = await (await rome(each)).connect("first");
-      const saved = eq(connectionGrants.custody, id);
-      const read = async () => (await database.db.select().from(connectionGrants).where(saved))[0];
-      const almostOver = {
-        ...((await read()).credential as object),
-        expiresAt: new Date(Date.now() + HOUR / 2).toISOString(),
-      };
-      /** Rome started when the access it holds is almost over. */
-      const later = async () => {
-        await database.db.update(connectionGrants).set({ credential: almostOver }).where(saved);
-        return rome(each);
-      };
+  it(`${each.renews ? "is renewed" : "shows as broken"} when its access is about to end`, async () => {
+    const id = await (await rome(each)).connect("first");
+    const saved = eq(connectionGrants.custody, id);
+    const read = async () => (await database.db.select().from(connectionGrants).where(saved))[0];
+    const almostOver = {
+      ...((await read()).credential as object),
+      expiresAt: new Date(Date.now() + HOUR / 2).toISOString(),
+    };
+    /** Rome started when the access it holds is almost over. */
+    const later = async () => {
+      await database.db.update(connectionGrants).set({ credential: almostOver }).where(saved);
+      return rome(each);
+    };
 
-      const renewed = await later();
-      await renewed.registry.renewExpiring(HOUR);
-      await renewed.reads({ [id]: "first" });
-      expect((await read()).lastRenewedAt).not.toBeNull();
+    const renewed = await later();
+    await renewed.registry.renewExpiring(HOUR);
+    await renewed.reads({ [id]: "first" }, each.renews ? "working" : "broken");
+    expect((await read()).lastRenewedAt !== null).toBe(each.renews === true);
 
-      const refused = await later();
-      refused.platform(kind).refuses = true;
-      await refused.registry.renewExpiring(HOUR);
-      await refused.reads({ [id]: "first" }, "broken");
+    const refused = await later();
+    refused.platform(kind).refuses = true;
+    await refused.registry.renewExpiring(HOUR);
+    await refused.reads({ [id]: "first" }, "broken");
 
-      refused.platform(kind).refuses = false;
-      expect(await refused.signIn(each, "first", id)).toMatchObject({ status: "done" });
-      await refused.reads({ [id]: "first" });
-    },
-  );
+    refused.platform(kind).refuses = false;
+    expect(await refused.signIn(each, "first", id)).toMatchObject({ status: "done" });
+    await refused.reads({ [id]: "first" });
+  });
 
   it("is gone once disconnected, and the others stay", async () => {
     const { connect, app, platform, reads } = await rome(each);
