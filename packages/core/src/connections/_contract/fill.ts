@@ -11,7 +11,7 @@ import { slackTools } from "../kinds/slack-app/tools.js";
 import { askUntil } from "../setup/ask-until.js";
 import { promised } from "../promised.js";
 import { NotTakenBack } from "../errors.js";
-import type { Reading } from "./reading.js";
+import type { MailReader } from "./mail-reader.js";
 import type { Credential, Held, Person, Service, ServiceClient, SignIn } from "./service.js";
 
 /** Rome Cloud's sign-in, shared by the services it brokers. */
@@ -21,7 +21,7 @@ interface Brokered {
 }
 /** One for each account, so that its calls, events and reading see what the others use of Gmail's limit. */
 export type Mailboxes = (account: Held) => Mailbox;
-export const gmailReading = (mailboxOf: Mailboxes): Reading => ({
+export const gmailMailReader = (mailboxOf: Mailboxes): MailReader => ({
   open: (account) => (account.credential.scopes?.includes(GMAIL_READ_SCOPE) ? gmailPull(mailboxOf(account)) : null),
 });
 export const gmail = (cloud: Brokered, posted: PostedEvents, mailboxOf: Mailboxes, gateway?: string): Service => {

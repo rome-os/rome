@@ -40,7 +40,7 @@ One client serves an account's calls and events. Gmail's reads in the background
 
 Signing in to Rome with GitHub also gives access, without a page of a sign-in. Its provider turns that handoff into an `Access`, and the connection layer saves it through the same function that ends each `signIn`.
 
-The messaging layer's contract is today's `MessagingAdapter` (`messaging/adapter.ts`) with two facts added that the layer needs of every app: `platform(access)`, and `whose: "rome" | "person"`, whether the account is Rome's own bot or the person's. Its client's `status` says two things more: the name a mention of the account shows, and for LINE the settings to check and the chat link, not shown while its sign-in is broken. Reading what an account holds is a third contract, declared by its readers (`reading.ts`): the Concierge's brief, the mail search and Dream. Registration is `register(service, { savedAs?, messaging?, reading? })`. A service with `reading` has accounts that can be read, also one whose sign-in is broken.
+The messaging layer's contract is today's `MessagingAdapter` (`messaging/adapter.ts`) with two facts added that the layer needs of every app: `platform(access)`, and `whose: "rome" | "person"`, whether the account is Rome's own bot or the person's. Its client's `status` says two things more: the name a mention of the account shows, and for LINE the settings to check and the chat link, not shown while its sign-in is broken. Reading mail is a third contract, `MailReader`, declared by its readers (`mail-reader.ts`): the Concierge's brief, the mail search and Dream. Registration is `register(service, { savedAs?, messaging?, mailReader? })`. A service with a `mailReader` has accounts that can be read, also one whose sign-in is broken.
 
 ## Rule
 
@@ -69,7 +69,7 @@ A member belongs in `Service` only when it means something for any service. What
 | oldCalls | the saved routines are rewritten once, by the migration |
 | grant | goes, with the App path that names it |
 | `ServiceAdapter.isOf` (rome #4361) | `EventType.isOf`, beside the arguments it judges |
-| `ServiceAdapter.pulls`, `ServiceClient.pull` | `Reading.open`, which answers null when the person did not allow it |
+| `ServiceAdapter.pulls`, `ServiceClient.pull` | `MailReader.open`, which answers null when the person did not allow it |
 | capabilities | `messaging` of the registration. The old Discord bot's `actor` goes with the bot (#3988), before this |
 | The words of `about`, agentSummary | stay in a table, which the page and the agents' header ask. The connection layer asks nothing of them |
 

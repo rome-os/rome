@@ -93,6 +93,6 @@ export interface EventType extends ServiceEventType {
   isOf?(data: Readonly<Record<string, unknown>>, args: Record<string, unknown>): boolean;
 }
 
-/** Today's client without `pull`, which `reading.ts` declares. A service without events leaves out
+/** Today's client without `pull`, which `mail-reader.ts` declares. A service without events leaves out
  *  `followEvents`. */
 export type ServiceClient = Omit<Today, "pull" | "followEvents"> & Partial<Pick<Today, "followEvents">>;
