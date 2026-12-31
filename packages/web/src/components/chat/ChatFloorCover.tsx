@@ -14,7 +14,7 @@ export function ChatFloorCover({
   children?: ReactNode;
 }) {
   return (
-    <div className={cn("relative", className)}>
+    <div className={cn("relative flow-root", className)}>
       {/* Starts 1.25rem up behind the box, above its rounded corners, so the box
           hides the cover's edge and its glass softens it. The transcript is no
           wider than the box, so the cover needs only a little of the gutters,

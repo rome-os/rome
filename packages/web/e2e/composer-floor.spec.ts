@@ -160,6 +160,17 @@ test.describe("on a desktop", () => {
     expect(geometry.belowHitsFloor).toBe(true);
     expect(geometry.aboveHitsFloor).toBe(false);
   });
+
+  test("the Concierge quick bar does not push the cover down", async ({ page }) => {
+    await page.goto("/message");
+    const box = page.locator(`${FLOOR} ${COMPOSER}`);
+    await expect(box.locator("textarea")).toBeVisible({ timeout: 30_000 });
+    const behind = await box.evaluate((el) => {
+      const cover = el.closest("[data-chat-floor]")!.querySelector("[data-chat-floor-cover]")!;
+      return el.getBoundingClientRect().bottom - cover.getBoundingClientRect().top;
+    });
+    expect(behind).toBe(20);
+  });
 });
 
 for (const { name, viewport } of [
