@@ -59,10 +59,11 @@ export function ComposerAddMenu({
             if (touchedRef.current) event.preventDefault();
           }}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => {
-            if (!touchedRef.current) return;
+          onClick={(event) => {
+            // Assistive technology can click with no press before it, which counts as detail 0.
+            if (!touchedRef.current && event.detail !== 0) return;
             touchedRef.current = false;
-            wasTypingRef.current = document.activeElement === textareaRef.current;
+            if (!open) wasTypingRef.current = document.activeElement === textareaRef.current;
             setOpen(!open);
           }}
         >

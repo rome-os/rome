@@ -34,17 +34,20 @@ for (const [chat, path] of [
     await slash();
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(box).toBeFocused();
-    await expect(box).toHaveValue("/plan the trip");
+    await expect(box).toHaveValue("/ plan the trip");
 
     // A second time goes back to the same slash.
     await page.keyboard.press("Escape");
     await expect(page.getByText(LIST)).toHaveCount(0);
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByText(LIST)).toHaveCount(0);
     await slash();
-    await expect(box).toHaveValue("/plan the trip");
+    await expect(box).toHaveValue("/ plan the trip");
 
     // Typing filters the list, and a pick leaves the draft beside its chip.
     await page.keyboard.type("a");
-    await expect(box).toHaveValue("/aplan the trip");
+    await expect(box).toHaveValue("/a plan the trip");
     await page.keyboard.press("Enter");
     await page.keyboard.press("Enter");
     await expect(page.getByRole("button", { name: "Remove skill" })).toBeVisible();
@@ -52,3 +55,32 @@ for (const [chat, path] of [
     await expect(box).toBeFocused();
   });
 }
+
+test("a file path that starts the draft keeps its slash", async ({ page }) => {
+  const box = await openComposer(page, "/chat/mock-topic-travel");
+  await box.fill("/etc/hosts looks wrong");
+  await page.getByRole("button", { name: "Add to message" }).click();
+  await page.getByRole("menuitem", { name: "Slash commands" }).click();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Remove skill" })).toBeVisible();
+  await expect(box).toHaveValue("/etc/hosts looks wrong");
+});
+
+test("a long draft scrolls up to its slash", async ({ page }) => {
+  const box = await openComposer(page, "/chat/mock-topic-travel");
+  await box.fill("line\n".repeat(30));
+  await box.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await page.getByRole("button", { name: "Add to message" }).click();
+  await page.getByRole("menuitem", { name: "Slash commands" }).click();
+  await expect(page.getByText(LIST)).toBeVisible();
+  expect(await box.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
+test("a click with no press, as assistive technology sends, opens the menu", async ({ page }) => {
+  await openComposer(page, "/chat/mock-topic-travel");
+  await page
+    .getByRole("button", { name: "Add to message" })
+    .evaluate((el: HTMLElement) => el.click());
+  await expect(page.getByRole("menuitem", { name: "Slash commands" })).toBeVisible();
+});

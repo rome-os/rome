@@ -28,6 +28,6 @@ test.describe("on a phone", () => {
     await page.getByRole("menuitem", { name: "Slash commands" }).tap();
     await expect(page.getByText("Pick a skill to run")).toBeVisible();
     await expect(box).toBeFocused();
-    await expect(box).toHaveValue("/plan the trip");
+    await expect(box).toHaveValue("/ plan the trip");
   });
 });

@@ -24,19 +24,24 @@ export function useSlashSkill({
   const { close } = picker;
 
   /**
-   * Types a `/` at the start of the field, or goes to the one already there,
+   * Types a `/` at the start of the field, or goes to a command already there,
    * and the picker opens as for any typed `/`. Call it from a tap, or a phone
    * shows no keyboard.
    */
   const typeSlash = () => {
     const el = textareaRef.current;
     if (!el) return;
-    if (el.value.startsWith("/")) {
+    const wordEnd = el.value.search(/\s|$/);
+    if (findSkillToken(el.value, wordEnd)) {
       el.focus();
-      el.setSelectionRange(1, 1);
+      el.setSelectionRange(wordEnd, wordEnd);
     } else {
-      replaceAsTyped(el, 0, 0, "/");
+      // The space keeps the draft's first word out of the command, which a pick replaces.
+      replaceAsTyped(el, 0, 0, el.value ? "/ " : "/");
+      el.setSelectionRange(1, 1);
     }
+    // Moving the cursor from code does not scroll a long draft to it.
+    el.scrollTop = 0;
     // React learns of a moved cursor from the keys that moved it, and a tap has
     // none. Untold, it would report the move at the next key, and an Escape
     // that closes the picker would open it again.
