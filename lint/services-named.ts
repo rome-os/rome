@@ -61,10 +61,6 @@ const WORDS: Readonly<Record<string, RegExp>> = {
  *  new entry needs a change to rome-os/rome#4387 first. */
 const NAMED: Readonly<Record<string, readonly string[]>> = {
   "connection-store.ts": ["* `custody`: GitHub's token file and shell auth). The"],
-  "connection.ts": [
-    "*  Feishu app's domain, which `platformOf` reads. */",
-    "*  Feishu grant from before profiles names its domain only in its material. */",
-  ],
   "platform.ts": ["/** The domain a grant's profile names, which `platformOf` reads for a Feishu"],
   "types.ts": ["*  account of the kind, such as Gmail's new mail. */"],
 };
