@@ -1,70 +1,11 @@
-// People notice nothing of the rebuild of the connection contract (#4387): a Rome
-// that starts over the connections of before answers as the version of before did.
-// What was saved and what was answered: test/upgrade/saved.ts.
+// A Rome that starts over the connections an older version saved still holds and knows
+// each of them. What was saved: test/upgrade/saved.ts.
 
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { setInstanceTokenInMemory } from "../instance/instance-identity.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { remoteMcp } from "./mcp/adapter.js";
 import { answers, readJson, SAVED_CASES, savedDatabase, started } from "../test/upgrade/saved.js";
-
-type Answered = Awaited<ReturnType<typeof answers>>;
-
-/** What people were told will change, or what this test cannot see. Each makes the
- *  older answers what they are now, and fails once it has nothing to change. */
-const DIFFERENCES: readonly { says: string; from(answered: Answered): void }[] = [
-  {
-    // Agreed for an account whose sign-in is broken. Of a working one its client
-    // answers, and none runs here: kinds/line/service.test.ts.
-    says: "LINE's settings to check and its chat link do not show while its sign-in is broken",
-    from({ kinds, connections }) {
-      const line = kinds.find(({ kind }) => kind === "line")!;
-      for (const shown of [
-        connections["line-first"],
-        connections["line-second"],
-        ...line.accounts,
-      ]) {
-        delete shown.settingsToCheck;
-        delete shown.chatLink;
-      }
-    },
-  },
-  {
-    says: "agents read what every service does, also an added one and the older Discord bot",
-    from(answered) {
-      const now: Record<string, string> = {
-        "- discord ":
-          "The guardian's own Discord bot. Reads channels and sends messages as that bot, only in the servers and direct messages it is in.",
-        "- mcp.example.com_docs01 ":
-          "A service the guardian added. Tools across its accounts: search_first, search_second.",
-      };
-      answered.header = answered.header.map((line) => {
-        const service = Object.keys(now).find((start) => line.startsWith(start));
-        return service ? `${line} · ${now[service]}` : line;
-      });
-    },
-  },
-  {
-    // It has no tools, so the accounts an agent lists no longer say it can act.
-    says: "the older Discord bot has nothing for agents to call",
-    from({ connections }) {
-      for (const id of ["discord-first", "discord-second"])
-        connections[id].capabilities.act = { state: "unsupported" };
-    },
-  },
-  {
-    // Clients read the key from the answer, and send it back to a route that takes any.
-    says: "every service's one grant is under the same key",
-    from({ connections }) {
-      for (const each of Object.values(connections)) {
-        for (const field of ["grants", "display"] as const)
-          each[field] = { access: Object.values(each[field])[0] } as never;
-        for (const capability of Object.values(each.capabilities))
-          if (capability.state === "needs-auth") capability.missingGrants = ["access"];
-      }
-    },
-  },
-];
 
 let saved: ReturnType<typeof savedDatabase>;
 beforeEach(() => {
@@ -78,19 +19,6 @@ afterEach(() => {
   saved.close();
   setInstanceTokenInMemory(null);
   rs.unstubAllEnvs();
-});
-
-it("answers as before", async () => {
-  const before: Answered = readJson("./answered.json");
-  for (const { says, from } of DIFFERENCES) {
-    const older = JSON.stringify(before);
-    from(before);
-    expect(JSON.stringify(before), says).not.toBe(older);
-  }
-  // An icon's version is of its picture.
-  const plain = (answered: Answered) =>
-    JSON.parse(JSON.stringify(answered).replaceAll(/\?v=[0-9a-f]+/g, ""));
-  expect(plain(await answers(saved.db))).toEqual(plain(before));
 });
 
 it("holds the access it held before", async () => {
@@ -129,6 +57,21 @@ it("asks an added service at each account's address with its key", async () => {
     }),
   );
   await registry.stopAll();
+});
+
+it("keeps each routine on the account it was for", async () => {
+  const { routines } = await answers(saved.db);
+  for (const [id, { reaches }] of Object.entries(routines))
+    if (id.startsWith("runs-on-")) expect(reaches, id).toBe(id.slice("runs-on-".length));
+  // These were saved under a service's old tool names, and the last hears mail by the
+  // older name of its event.
+  expect(routines).toMatchObject({
+    "old-shopify": { actionName: "shopify:call", reaches: "shopify-second" },
+    "old-notion-write": { actionName: "notion:write", reaches: "notion-first" },
+    "old-gmail": { actionName: "gmail:send", reaches: "google-second" },
+    "old-outlook": { actionName: "outlook:read", reaches: "microsoft-second" },
+    "hears-mail": { listensTo: "google-second" },
+  });
 });
 
 it("answers the same at the next start", async () => {

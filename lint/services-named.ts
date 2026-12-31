@@ -58,8 +58,8 @@ const WORDS: Readonly<Record<string, RegExp>> = {
   line: /\bLINE(?:_|\b)|["'`]line_|["'`]line["'`](?! \| "multiline")/,
 };
 
-/** The lines that still name a service, without their indent. This list only gets shorter: a
- *  new entry needs a change to rome-os/rome#4387 first. */
+/** The lines that still name a service, without their indent. This list stays
+ *  empty: shared code asks the service instead (connections/AGENTS.md). */
 const NAMED: Readonly<Record<string, readonly string[]>> = {};
 
 /** The folder of the service that `file` belongs to. */

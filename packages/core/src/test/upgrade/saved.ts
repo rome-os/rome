@@ -1,5 +1,5 @@
 // The connections that Rome held at commit 6e204c2, before its connection contract
-// was rebuilt (#4387), and how a Rome that starts over them answers.
+// was rebuilt (#4387), and a Rome that starts over them.
 //
 // saved.json: the rows that version saved, once two accounts of every service had
 // signed in through its setups (test/account-cases.ts). Then some rows were made what
@@ -12,10 +12,7 @@
 // - routines: under a service's old tool names, one of them paused, under today's with an
 //   account, and one that hears mail by the older name of its event.
 //
-// answered.json: what that version answered. It never changes. A difference that is
-// agreed on goes to DIFFERENCES in connections/upgrade.test.ts. It also holds words
-// that no row decides, such as what a service says of itself, so it goes once #4387
-// is done.
+// TODO: delete this folder and connections/upgrade.test.ts with connections/older-grants.ts.
 
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,7 +42,7 @@ type Rows = Record<string, Record<string, string | number | null>[]>;
 export const readJson = (name: string) =>
   JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
 
-/** The kinds that version had. A later one has no saved rows and no answer. */
+/** The kinds that version had. A later one has no saved rows. */
 export const SAVED_CASES = ACCOUNT_CASES.filter(({ kind }) =>
   (readJson("./saved.json") as Rows).connections.some((row) => row.connection_kind === kind),
 );
