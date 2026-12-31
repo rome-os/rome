@@ -273,7 +273,7 @@ const poll = Effect.fnUntraced(function* (
   }
 });
 
-export const agentsMessagingAdapter = (client: AgentMessagingClient) =>
+export const agentsMessaging = (client: AgentMessagingClient) =>
   messagingAdapter({
     whose: "rome",
     // Today's behaviour, stated: chats wake on every message the platform
@@ -327,9 +327,7 @@ export const agentsMessagingAdapter = (client: AgentMessagingClient) =>
     }),
   });
 
-export function makeAgentsDescriptor(
-  client: AgentMessagingClient = createRomeCloudAgentsClient(),
-): ConnectionDescriptor {
+export function makeAgentsDescriptor(client: AgentMessagingClient): ConnectionDescriptor {
   return {
     connectionKind: AGENTS_KIND,
     needsRomeCloud: true,
@@ -341,8 +339,5 @@ export function makeAgentsDescriptor(
     accountIdOf: (record) => (typeof record.agentId === "string" && record.agentId) || null,
     grant: "cloud",
     auth: agentsScheme(client),
-    capabilities: {
-      messaging: agentsMessagingAdapter(client),
-    },
   };
 }

@@ -6,6 +6,7 @@
 //   Scenario 13 — a capability's own state
 //   Extra: remove(id) stops instances and cascades the connection's grants
 
+import type { MessagingAdapter } from "./messaging/adapter.js";
 import { settled } from "./actor/messaging-client.js";
 import { Effect } from "effect";
 import { describe, it, expect, rs } from "@rstest/core";
@@ -40,12 +41,12 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
   it("fresh registry over same db unlocks without grant", async () => {
     const { db, close } = createTestDb();
     try {
-      const { descriptor: desc, talkerFactory: tf1, validCredential } = makePasteTalk();
+      const { descriptor: desc, messaging, talkerFactory: tf1, validCredential } = makePasteTalk();
 
       // Registry A: connect + import
       const ledgerA = new DrizzleConnectionsRepository(db);
       const registryA = new ConnectionRegistry({ repository: ledgerA });
-      registryA.register(desc);
+      registryA.register(desc, { messaging });
       const connA = await registryA.connect("fake-telegram", "my-telegram");
       await registryA.giveGrant(connA.connectionKind, connA.id, "bot", validCredential());
       expect(connA.isUnlocked("chat")).toBe(true);
@@ -53,9 +54,9 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
 
       // Registry B: fresh registry over same db, same descriptor
       const ledgerB = new DrizzleConnectionsRepository(db);
-      const { descriptor: desc2, talkerFactory: tf2 } = makePasteTalk();
+      const { descriptor: desc2, messaging: messaging2, talkerFactory: tf2 } = makePasteTalk();
       const registryB = new ConnectionRegistry({ repository: ledgerB });
-      registryB.register(desc2);
+      registryB.register(desc2, { messaging: messaging2 });
       await registryB.load();
 
       const connB = registryB.get(connAId);
@@ -173,26 +174,23 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
 function keepingKits() {
   const kits: RuntimeKit[] = [];
   const fx = makePasteTalk();
-  const build = fx.descriptor.capabilities.messaging!.createClient.bind(
-    fx.descriptor.capabilities.messaging!,
-  );
-  fx.descriptor.capabilities.messaging = {
-    ...fx.descriptor.capabilities.messaging!,
+  const messaging: MessagingAdapter = {
+    ...fx.messaging,
     createClient(cred, kit) {
       kits.push(kit);
-      return build(cred, kit);
+      return fx.messaging.createClient(cred, kit);
     },
   };
-  return { ...fx, kits };
+  return { ...fx, messaging, kits };
 }
 
 describe("Scenario 13 — a capability's own state", () => {
   it("keeps it beside the grant, which it neither changes nor restarts", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, talkerFactory, validCredential, kits } = keepingKits();
+      const { descriptor, messaging, talkerFactory, validCredential, kits } = keepingKits();
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(descriptor);
+      registry.register(descriptor, { messaging });
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
       const granted = await ledger.grantOf(conn.id);
@@ -213,7 +211,7 @@ describe("Scenario 13 — a capability's own state", () => {
     try {
       const first = keepingKits();
       const registryA = new ConnectionRegistry({ repository: ledger });
-      registryA.register(first.descriptor);
+      registryA.register(first.descriptor, first);
       const conn = await registryA.connect("fake-telegram");
       await registryA.giveGrant(conn.connectionKind, conn.id, "bot", first.validCredential());
       await settled(first.kits[0]!.privateState.save({ session: "moved-on" }));
@@ -221,7 +219,7 @@ describe("Scenario 13 — a capability's own state", () => {
 
       const second = keepingKits();
       const registryB = new ConnectionRegistry({ repository: ledger });
-      registryB.register(second.descriptor);
+      registryB.register(second.descriptor, second);
       await registryB.load();
 
       expect(await settled(second.kits[0]!.privateState.load)).toEqual({ session: "moved-on" });
@@ -235,12 +233,13 @@ describe("Scenario 13 — a capability's own state", () => {
     try {
       const kits: RuntimeKit[] = [];
       const { descriptor } = makeRenewableAct({ successCount: 1 });
-      const build = descriptor.capabilities.actor!.build.bind(descriptor.capabilities.actor!);
-      descriptor.capabilities.actor = {
-        ...descriptor.capabilities.actor!,
-        build(cred, kit) {
-          kits.push(kit);
-          return build(cred, kit);
+      const actor = descriptor.capabilities!.actor!;
+      descriptor.capabilities = {
+        actor: {
+          build(cred, kit) {
+            kits.push(kit);
+            return actor.build(cred, kit);
+          },
         },
       };
       const registry = new ConnectionRegistry({ repository: ledger });
@@ -264,9 +263,9 @@ describe("Scenario 13 — a capability's own state", () => {
   it("starts a new grant without it, whatever the last grant's capability saves late", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, validCredential, kits } = keepingKits();
+      const { descriptor, messaging, validCredential, kits } = keepingKits();
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(descriptor);
+      registry.register(descriptor, { messaging });
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
       const [old] = kits;
@@ -294,9 +293,9 @@ describe("Scenario 13 — a capability's own state", () => {
   it("goes with its connection, and a late save brings none back", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, validCredential, kits } = keepingKits();
+      const { descriptor, messaging, validCredential, kits } = keepingKits();
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(descriptor);
+      registry.register(descriptor, { messaging });
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
       await settled(kits[0]!.privateState.save({ session: "moved-on" }));
@@ -318,12 +317,12 @@ describe("remove(id) — teardown and cascade", () => {
   it("remove stops talker instance and removes connection from registry", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, talkerFactory, validCredential } = makePasteTalk();
+      const { descriptor, messaging, talkerFactory, validCredential } = makePasteTalk();
       const registry = new ConnectionRegistry({
         repository: ledger,
         backoff: { baseMs: 1, maxMs: 1 },
       });
-      registry.register(descriptor);
+      registry.register(descriptor, { messaging });
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
 
@@ -350,9 +349,9 @@ describe("stopAll() awaits each transport drain", () => {
   it("stops every live capability across connections without touching grant state", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, talkerFactory, validCredential } = makePasteTalk();
+      const { descriptor, messaging, talkerFactory, validCredential } = makePasteTalk();
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(descriptor);
+      registry.register(descriptor, { messaging });
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
       const talker = talkerFactory.instances[0];
@@ -377,7 +376,7 @@ describe("stopAll() awaits each transport drain", () => {
     try {
       const fixture = makePasteTalk({ asyncStop: true });
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(fixture.descriptor);
+      registry.register(fixture.descriptor, fixture);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential());
       const talker = fixture.talkerFactory.instances[0];
@@ -637,16 +636,18 @@ describe("disconnect takes back access at the platform", () => {
         repository: new DrizzleConnectionsRepository(db),
         backoff: { baseMs: 1, maxMs: 1 },
       });
-      registryA.register({
-        ...descriptor,
-        capabilities: {
+      registryA.register(
+        {
+          ...descriptor,
+          onDisconnect: () => Effect.never,
+        },
+        {
           messaging: uncheckedAdapter({
             features: [],
             createClient: (cred) => makeFakeTalker(cred),
           }),
         },
-        onDisconnect: () => Effect.never,
-      });
+      );
       const conn = await registryA.connect("fake-oauth-provider");
       await registryA.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
       expect(conn.isUnlocked("chat")).toBe(true);
@@ -668,9 +669,15 @@ describe("disconnect takes back access at the platform", () => {
         backoff: { baseMs: 1, maxMs: 1 },
       });
       let builds = 0;
-      registryB.register({
-        ...again,
-        capabilities: {
+      registryB.register(
+        {
+          ...again,
+          onDisconnect: takesBackWith(async ({ material }) => {
+            taken.push(material);
+            await answered;
+          }),
+        },
+        {
           messaging: uncheckedAdapter({
             features: [],
             createClient: (cred) => {
@@ -679,11 +686,7 @@ describe("disconnect takes back access at the platform", () => {
             },
           }),
         },
-        onDisconnect: takesBackWith(async ({ material }) => {
-          taken.push(material);
-          await answered;
-        }),
-      });
+      );
       await registryB.load();
       registryB.startCapabilities();
       await registryB.getRepository().settled();
@@ -785,19 +788,24 @@ describe("disconnect takes back access at the platform", () => {
       repository: ledger,
       backoff: { baseMs: 1, maxMs: 1 },
     });
-    registry.register({
-      ...descriptor,
-      auth: {
-        ...descriptor.auth,
-        renew: renewsWith(
-          () =>
-            new Promise((resolve) => {
-              finishRenewal = resolve;
-              renewing();
-            }),
-        ),
+    registry.register(
+      {
+        ...descriptor,
+        auth: {
+          ...descriptor.auth,
+          renew: renewsWith(
+            () =>
+              new Promise((resolve) => {
+                finishRenewal = resolve;
+                renewing();
+              }),
+          ),
+        },
+        onDisconnect: takesBackWith(async ({ material }) => {
+          taken.push(material);
+        }),
       },
-      capabilities: {
+      {
         messaging: uncheckedAdapter({
           features: [],
           createClient(cred) {
@@ -806,10 +814,7 @@ describe("disconnect takes back access at the platform", () => {
           },
         }),
       },
-      onDisconnect: takesBackWith(async ({ material }) => {
-        taken.push(material);
-      }),
-    });
+    );
     try {
       const conn = await registry.connect("fake-oauth-provider");
       await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
@@ -839,19 +844,21 @@ describe("disconnect takes back access at the platform", () => {
       repository: ledger,
       backoff: { baseMs: 1, maxMs: 1 },
     });
-    registry.register({
-      ...descriptor,
-      capabilities: {
+    registry.register(
+      {
+        ...descriptor,
+        onDisconnect: takesBackWith(async () => {
+          events.push("taken back");
+        }),
+      },
+      {
         messaging: uncheckedAdapter({
           features: [],
           createClient: (cred) =>
             makeFakeTalker(cred, { stop: async () => void events.push("stopped") }),
         }),
       },
-      onDisconnect: takesBackWith(async () => {
-        events.push("taken back");
-      }),
-    });
+    );
     try {
       const conn = await registry.connect("fake-oauth-provider");
       await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
@@ -873,9 +880,12 @@ describe("disconnect takes back access at the platform", () => {
       repository: ledger,
       backoff: { baseMs: 1, maxMs: 1 },
     });
-    registry.register({
-      ...descriptor,
-      capabilities: {
+    registry.register(
+      {
+        ...descriptor,
+        onDisconnect: () => Effect.void,
+      },
+      {
         messaging: uncheckedAdapter({
           features: [],
           createClient(cred) {
@@ -884,8 +894,7 @@ describe("disconnect takes back access at the platform", () => {
           },
         }),
       },
-      onDisconnect: () => Effect.void,
-    });
+    );
     try {
       const conn = await registry.connect("fake-oauth-provider");
       await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
@@ -921,25 +930,27 @@ describe("disconnect takes back access at the platform", () => {
       repository: ledger,
       backoff: { baseMs: 1, maxMs: 1 },
     });
-    registry.register({
-      ...descriptor,
-      capabilities: {
-        messaging: uncheckedAdapter({
-          features: [],
-          createClient: (cred) => makeFakeTalker(cred, { stop }),
-        }),
-        ...(actorStop
+    registry.register(
+      {
+        ...descriptor,
+        capabilities: actorStop
           ? {
               actor: {
                 build: (cred) => ({ ...makeFakeActor(cred), close: Effect.sync(actorStop) }),
               },
             }
-          : {}),
+          : {},
+        onDisconnect: takesBackWith(async () => {
+          events.push("taken back");
+        }),
       },
-      onDisconnect: takesBackWith(async () => {
-        events.push("taken back");
-      }),
-    });
+      {
+        messaging: uncheckedAdapter({
+          features: [],
+          createClient: (cred) => makeFakeTalker(cred, { stop }),
+        }),
+      },
+    );
     const conn = await registry.connect("fake-oauth-provider");
     await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
     return { registry, conn, close };
@@ -1031,16 +1042,18 @@ describe("disconnect takes back access at the platform", () => {
     const { descriptor, userCredential } = makeCustodyGrant();
     // Rome's own waits between tries: 1 and 2 s.
     const registry = new ConnectionRegistry({ repository: ledger });
-    registry.register({
-      ...descriptor,
-      capabilities: {
+    registry.register(
+      {
+        ...descriptor,
+        onDisconnect: () => Effect.never,
+      },
+      {
         messaging: uncheckedAdapter({
           features: [],
           createClient: (cred) => makeFakeTalker(cred, { stop: () => new Promise(() => {}) }),
         }),
       },
-      onDisconnect: () => Effect.never,
-    });
+    );
     const conn = await registry.connect("fake-oauth-provider");
     await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
     rs.useFakeTimers();

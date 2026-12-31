@@ -494,6 +494,8 @@ export function legacyMessage(
 
 export interface PasteTalkFixture {
   descriptor: OwnKind;
+  /** Registered with the descriptor. */
+  messaging: MessagingAdapter;
   talkerFactory: FakeTalkerFactory;
   /** A valid credential for the "bot" grant. */
   validCredential: () => Credential;
@@ -515,21 +517,19 @@ export function makePasteTalk(
     accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
     grant: "bot",
     auth: pasted(),
-    capabilities: {
-      messaging: uncheckedAdapter({
-        ...(opts?.whose ? { whose: opts.whose } : {}),
-        features: opts?.features ?? [],
-        createClient: (cred) => talkerFactory.build(cred),
-      }),
-    },
   };
+  const messaging = uncheckedAdapter({
+    ...(opts?.whose ? { whose: opts.whose } : {}),
+    features: opts?.features ?? [],
+    createClient: (cred) => talkerFactory.build(cred),
+  });
 
   const validCredential = (): Credential => ({
     material: { token: "fake-bot-token" },
     expiresAt: "never",
   });
 
-  return { descriptor, talkerFactory, validCredential };
+  return { descriptor, messaging, talkerFactory, validCredential };
 }
 
 // Descriptor: botAll (discord-like)
@@ -538,6 +538,8 @@ export function makePasteTalk(
 
 export interface BotAllFixture {
   descriptor: OwnKind;
+  /** Registered with the descriptor. */
+  messaging: MessagingAdapter;
   talkerFactory: FakeTalkerFactory;
   actorFactory: FakeActorFactory;
   botScheme: AuthScheme; // pasted — only the guardian renews it
@@ -558,10 +560,6 @@ export function makeBotAll(): BotAllFixture {
     grant: "bot",
     auth: botScheme,
     capabilities: {
-      messaging: uncheckedAdapter({
-        features: [],
-        createClient: (cred) => talkerFactory.build(cred),
-      }),
       actor: {
         build(cred) {
           return actorFactory.build(cred);
@@ -575,7 +573,12 @@ export function makeBotAll(): BotAllFixture {
     expiresAt: "never",
   });
 
-  return { descriptor, talkerFactory, actorFactory, botScheme, botCredential };
+  const messaging = uncheckedAdapter({
+    features: [],
+    createClient: (cred) => talkerFactory.build(cred),
+  });
+
+  return { descriptor, messaging, talkerFactory, actorFactory, botScheme, botCredential };
 }
 
 // Descriptor: renewableAct (github-like)

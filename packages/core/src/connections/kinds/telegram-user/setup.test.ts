@@ -256,6 +256,7 @@ describe("Telegram-user setup discovery", () => {
     const descriptor = makeTelegramUserDescriptor({ openLogin: makeLoginFake().open });
     return {
       getDescriptor: (connectionKind) => (connectionKind === "telegram_user" ? descriptor : null),
+      messagingOf: () => null,
       // Never reached in this test: the login parks at the code prompt and never
       // grants. Present only to satisfy SetupRegistry.
       giveGrant: async () => ({ id: "conn-tgu" }) as unknown as Connection,

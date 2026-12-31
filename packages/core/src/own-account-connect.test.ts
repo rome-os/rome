@@ -5,7 +5,10 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
-import { createLinkedInDescriptor } from "./connections/kinds/linkedin/descriptor.js";
+import {
+  createLinkedInDescriptor,
+  linkedinMessaging,
+} from "./connections/kinds/linkedin/descriptor.js";
 import type { LinkedInSyncSink } from "./connections/kinds/linkedin/linkedin-sync.js";
 import { fakeOpencli, sharedBrowser } from "./connections/kinds/linkedin/test-fakes.js";
 import { DrizzleConnectionsRepository } from "./connections/repository-db.js";
@@ -52,12 +55,15 @@ describe("ownAccountConnected", () => {
     const members = memberContext(db);
     const guardian = await guardianSeatCreated(members, { accounts: [] });
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-    const { descriptor } = makePasteTalk({ whose });
-    registry.register({
-      ...descriptor,
-      accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
-      auth: { ...descriptor.auth, setup },
-    });
+    const { descriptor, messaging } = makePasteTalk({ whose });
+    registry.register(
+      {
+        ...descriptor,
+        accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
+        auth: { ...descriptor.auth, setup },
+      },
+      { messaging },
+    );
     const manager = new SetupManager({ registry, participant: ownAccountConnected() });
     return {
       db,
@@ -158,6 +164,21 @@ describe("a LinkedIn connect", () => {
           })),
         ),
       }),
+      {
+        messaging: linkedinMessaging({
+          syncSinkOf: () => ({}) as LinkedInSyncSink,
+          minIntervalMs: 60_000,
+          maxIntervalMs: 60_000,
+          grants: () => registry!.grantsOf("linkedin"),
+          browsers: sharedBrowser(
+            fakeOpencli(async () => ({
+              code: 0,
+              stdout: JSON.stringify(whoami.current),
+              stderr: "",
+            })),
+          ),
+        }),
+      },
     );
     const manager = new SetupManager({ registry, participant: ownAccountConnected() });
     const run = async (connectionId?: string) => {

@@ -127,8 +127,11 @@ describe("an own-account connect on a Rome set up through onboarding", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
-    const { descriptor } = makePasteTalk({ whose: "person" });
-    registry.register({ ...descriptor, auth: { ...descriptor.auth, setup: signedInAs("self-7") } });
+    const { descriptor, messaging } = makePasteTalk({ whose: "person" });
+    registry.register(
+      { ...descriptor, auth: { ...descriptor.auth, setup: signedInAs("self-7") } },
+      { messaging },
+    );
     const manager = new SetupManager({ registry, participant: ownAccountConnected() });
     const started = await manager.start({ connectionKind: descriptor.connectionKind }, "bot");
     expect((await manager.provideInput(started.cid, {}))?.state.status).toBe("done");

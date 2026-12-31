@@ -14,10 +14,10 @@ const TAKES_NO_AGENT: ReadonlySet<string> = new Set(["agents", "email", "linkedi
  *  agent speaks as an account made for Rome, and on behalf of the person whose own
  *  it is. With no registry, no kind takes an agent. */
 export function accountLinkOf(
-  registry: Pick<ConnectionRegistry, "getDescriptor"> | undefined,
+  registry: Pick<ConnectionRegistry, "messagingOf"> | undefined,
 ): AccountLinkOf {
   return (connectionKind) => {
-    const whose = registry?.getDescriptor(connectionKind)?.capabilities.messaging?.whose;
+    const whose = registry?.messagingOf(connectionKind)?.whose;
     if (!whose || TAKES_NO_AGENT.has(connectionKind)) return null;
     return whose === "rome" ? "own_account" : "delegate";
   };

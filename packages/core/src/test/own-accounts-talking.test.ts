@@ -72,9 +72,8 @@ rs.mock("../connections/kinds/telegram-user/telegram-user.js", () => ({
   },
 }));
 
-const { makeTelegramUserDescriptor, telegramUserMaterialFromSettings } = await import(
-  "../connections/kinds/telegram-user/descriptor.js"
-);
+const { makeTelegramUserDescriptor, telegramUserMessaging, telegramUserMaterialFromSettings } =
+  await import("../connections/kinds/telegram-user/descriptor.js");
 
 const KIND = "telegram_user";
 const PERSONAL = "1001";
@@ -107,7 +106,7 @@ beforeEach(async () => {
       }
     },
   });
-  registry.register(makeTelegramUserDescriptor());
+  registry.register(makeTelegramUserDescriptor(), { messaging: telegramUserMessaging() });
   await registry.load();
   for (const accountId of [PERSONAL, WORK, UNCONNECTED]) {
     db.transaction(await ownAccountConnected().prepare({ platform: "telegram", accountId }));

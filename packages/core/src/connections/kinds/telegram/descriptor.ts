@@ -16,7 +16,7 @@
 import { Effect } from "effect";
 import { Bot, GrammyError } from "grammy";
 import { z } from "zod";
-import { messagingAdapter } from "../../messaging/adapter.js";
+import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import type { ChatId } from "../../types.js";
 import { TelegramAdapter, type CreateTelegramBot } from "./telegram.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
@@ -208,36 +208,41 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
     grant: "bot",
     auth: botScheme,
-    capabilities: {
-      messaging: messagingAdapter({
-        whose: "rome",
-        // Today's behaviour, stated: chats wake on every message the platform
-        // delivers, and only the session reset is the guardian's to set.
-        chatRules: SESSION_RESET_ONLY_CHAT_RULES,
-        features: ["attachments", "directChats"],
-        createClient(cred) {
-          const token = cred.material as { token: string };
-          const adapter = new TelegramAdapter({ botToken: token.token }, createBot);
-
-          return {
-            attachments: {
-              save: (message) => promised(() => adapter.saveIncomingAttachments(message)),
-            },
-            // A Telegram private chat carries the user's own id as its chat
-            // id, so the address is already the conversation.
-            directChats: {
-              find: (address) => Effect.succeed((address.trim() as ChatId) || null),
-            },
-            receive: (deliver) =>
-              Effect.mapError(
-                adapter.run(deliver),
-                (error) => refusalOf(error) ?? new Disconnected(error),
-              ),
-            send: (chatId, msg) =>
-              Effect.mapError(adapter.send(chatId, msg), (error) => refusalOf(error) ?? error),
-          };
-        },
-      }),
-    },
   };
+}
+
+/** Telegram's messaging, on a bot. */
+export function telegramMessaging(
+  deps: Pick<TelegramDescriptorDeps, "createBot"> = {},
+): MessagingAdapter {
+  const createBot: CreateTelegramBot = deps.createBot ?? ((token) => new Bot(token));
+  return messagingAdapter({
+    whose: "rome",
+    // Today's behaviour, stated: chats wake on every message the platform
+    // delivers, and only the session reset is the guardian's to set.
+    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
+    features: ["attachments", "directChats"],
+    createClient(cred) {
+      const token = cred.material as { token: string };
+      const adapter = new TelegramAdapter({ botToken: token.token }, createBot);
+
+      return {
+        attachments: {
+          save: (message) => promised(() => adapter.saveIncomingAttachments(message)),
+        },
+        // A Telegram private chat carries the user's own id as its chat
+        // id, so the address is already the conversation.
+        directChats: {
+          find: (address) => Effect.succeed((address.trim() as ChatId) || null),
+        },
+        receive: (deliver) =>
+          Effect.mapError(
+            adapter.run(deliver),
+            (error) => refusalOf(error) ?? new Disconnected(error),
+          ),
+        send: (chatId, msg) =>
+          Effect.mapError(adapter.send(chatId, msg), (error) => refusalOf(error) ?? error),
+      };
+    },
+  });
 }

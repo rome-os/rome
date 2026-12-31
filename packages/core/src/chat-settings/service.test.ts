@@ -22,6 +22,7 @@ import { DISCORD_CHAT_RULES, FEISHU_CHAT_RULES } from "@rome/api-types/chat-rule
 import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
 import {
   type AnyMessagingClient,
+  type MessagingAdapter,
   type MessagingFeatures,
 } from "../connections/messaging/adapter.js";
 import { portsOver } from "../test/fake-connections.js";
@@ -40,17 +41,20 @@ const CHAT_RULES = {
   agents: { offers: ["session.reset"], fixed: WAKES_ON_EVERY_MESSAGE },
 } satisfies Record<string, KindChatRules>;
 
-function directoryDescriptor(
+function directoryKind(
   service: "discord" | "feishu" | "routed" | "agents",
   conversations: (connectionId: string) => ChatDescriptor[],
-): ConnectionDescriptor {
-  return {
+): [ConnectionDescriptor, { messaging: MessagingAdapter }] {
+  const descriptor: ConnectionDescriptor = {
     connectionKind: service,
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
     grant: "bot",
     auth: pasted(),
-    capabilities: {
+  };
+  return [
+    descriptor,
+    {
       messaging: uncheckedAdapter({
         chatRules: CHAT_RULES[service],
         features: ["chats"],
@@ -75,7 +79,7 @@ function directoryDescriptor(
         },
       }),
     },
-  };
+  ];
 }
 
 /** Connects `kind` and gives it access, so its Talk is live. */
@@ -128,7 +132,7 @@ describe("ChatSettingsService", () => {
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
     registry.register(
-      directoryDescriptor("discord", (connectionId) => [
+      ...directoryKind("discord", (connectionId) => [
         {
           ref: { connectionId, chatId: "parent" as ChatId },
           connectionKind: "discord",
@@ -148,8 +152,8 @@ describe("ChatSettingsService", () => {
         },
       ]),
     );
-    registry.register(directoryDescriptor("feishu", () => []));
-    registry.register(directoryDescriptor("routed", () => []));
+    registry.register(...directoryKind("feishu", () => []));
+    registry.register(...directoryKind("routed", () => []));
     const discord = await connectLive(registry, "discord");
     const feishu = await connectLive(registry, "feishu");
     const routed = await connectLive(registry, "routed");
@@ -519,7 +523,7 @@ describe("ChatSettingsService", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
-    registry.register(directoryDescriptor("agents", () => []));
+    registry.register(...directoryKind("agents", () => []));
     const agents = await connectLive(registry, "agents");
     const service = new ChatSettingsService({
       repository: new ChatSettingsRepository(testDb.db, testChatsWiring(testDb.db)),
@@ -711,7 +715,7 @@ describe("ChatSettingsService", () => {
 
   it("hides, and keeps through a write, a value stored for a rule the kind does not offer", async () => {
     const { registry, repository, service } = await setup();
-    registry.register(directoryDescriptor("agents", () => []));
+    registry.register(...directoryKind("agents", () => []));
     const agents = await connectLive(registry, "agents");
     const ref: ChatRef = { connectionId: agents.id, chatId: "agents-group" as ChatId };
     const descriptor: ChatDescriptor = {
@@ -851,8 +855,8 @@ describe("ChatSettingsService", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
-    registry.register(directoryDescriptor("feishu", () => []));
-    registry.register(directoryDescriptor("routed", () => []));
+    registry.register(...directoryKind("feishu", () => []));
+    registry.register(...directoryKind("routed", () => []));
     const sales = await connectLive(registry, "feishu");
     const support = await connectLive(registry, "routed");
     // The account the sales channel is paired as, which a re-pairing
@@ -1454,7 +1458,7 @@ describe("ChatSettingsService", () => {
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
     registry.register(
-      directoryDescriptor("discord", (connectionId) =>
+      ...directoryKind("discord", (connectionId) =>
         Array.from({ length: 5 }, (_, index) => ({
           ref: {
             connectionId,
@@ -1497,7 +1501,7 @@ describe("ChatSettingsService", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
-    registry.register(directoryDescriptor("discord", () => []));
+    registry.register(...directoryKind("discord", () => []));
     const discord = await connectLive(registry, "discord");
     const repository = new ChatSettingsRepository(testDb.db, testChatsWiring(testDb.db));
     const descriptors = Array.from({ length: 5 }, (_, index) => ({

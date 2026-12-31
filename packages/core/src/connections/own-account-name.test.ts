@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@rstest/core";
 import { reviveDiscordProfile } from "./kinds/discord/descriptor.js";
-import { createFeishuDescriptor, type FeishuDescriptorDeps } from "./kinds/feishu/descriptor.js";
+import {
+  createFeishuDescriptor,
+  feishuMessaging,
+  type FeishuDescriptorDeps,
+} from "./kinds/feishu/descriptor.js";
 import { ownAccountNames, ownAccountsShown } from "./own-account-name.js";
 import { fakeKit } from "./test-fixtures.js";
 import type { Connection, ProfileDisplay, ProfileRecord } from "./types.js";
@@ -47,9 +51,9 @@ describe("ownAccountNames", () => {
 
   it("names a Feishu account by its bot, not its application id", () => {
     const clientOf = (profile: ProfileRecord) =>
-      createFeishuDescriptor({
+      feishuMessaging({
         createChannel: () => ({}),
-      } as unknown as FeishuDescriptorDeps).capabilities.messaging!.createClient(
+      } as unknown as FeishuDescriptorDeps).createClient(
         { material: { appId: "cli_a1b2", appSecret: "s", domain: "feishu" }, expiresAt: "never" },
         fakeKit({ profile }).kit,
       );

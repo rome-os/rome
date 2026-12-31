@@ -11,7 +11,7 @@ import type { AuthScheme, ConnectionDescriptor } from "./types.js";
 
 /** Every member of `T`, each arm of a union included. */
 type Members<T> = Record<T extends unknown ? keyof T : never, true>;
-type Capabilities = ConnectionDescriptor["capabilities"];
+type Capabilities = NonNullable<ConnectionDescriptor["capabilities"]>;
 
 const CONTRACT = {
   ConnectionDescriptor: {
@@ -48,7 +48,6 @@ const CONTRACT = {
     NonNullable<ConnectionDescriptor["autoFollow"]>
   >,
   "ConnectionDescriptor.capabilities": {
-    messaging: true,
     actor: true,
   } satisfies Members<Capabilities>,
   "ConnectionDescriptor.capabilities.actor": { build: true } satisfies Members<

@@ -36,6 +36,7 @@ import type { SetupGrant } from "../../connections/setup/types.js";
 import {
   autoConnectEmail,
   makeEmailDescriptor,
+  emailMessaging,
   makeEmailSetup,
 } from "../../connections/kinds/email/descriptor.js";
 import { hearAll } from "../../test/fake-connections.js";
@@ -268,6 +269,13 @@ function makeSetupApp() {
       settingsRepo,
       ownerEmailResolver: async () => undefined,
     }),
+    {
+      messaging: emailMessaging({
+        provider: makeMailProvider(provisionMock),
+        settingsRepo,
+        ownerEmailResolver: async () => undefined,
+      }),
+    },
   );
   const setupManager = new SetupManager({
     registry,

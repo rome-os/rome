@@ -24,7 +24,7 @@ import type {
 import type { ServiceAdapter, ServiceTool, ToolResult, ServiceClient } from "./service-adapter.js";
 import type { OldCalls } from "./connection-layer/old-calls.js";
 import type { Message } from "./messaging/message.js";
-import type { AccountStatus, AnyMessagingClient, MessagingAdapter } from "./messaging/adapter.js";
+import type { AccountStatus, AnyMessagingClient } from "./messaging/adapter.js";
 import type { Pull } from "./pull.js";
 
 export type ConnectionId = string; // opaque; minted with crypto.randomUUID()
@@ -461,8 +461,7 @@ interface KindDeclaration {
   /** What Rome says once an account of the kind is connected. Absent, it says
    *  nothing. Vocabulary: docs/design/connections.md#intro. */
   intro?: ConnectionIntro;
-  capabilities: Partial<{
-    messaging: MessagingAdapter;
+  capabilities?: Partial<{
     actor: {
       build(cred: Credential, kit: RuntimeKit): Actor;
     };

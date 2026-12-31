@@ -84,7 +84,7 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
       } as unknown as NonNullable<ConstructorParameters<typeof ConnectionRegistry>[0]["logger"]>,
     });
     const fx = makePasteTalk();
-    registry.register(fx.descriptor);
+    registry.register(fx.descriptor, fx);
     let recording: InboundRecording | undefined;
     let beside: (message: connections.Message) => Promise<void> = async () => {};
     const heldRegistry = Object.assign(Object.create(registry) as typeof registry, {

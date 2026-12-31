@@ -96,6 +96,7 @@ const {
   telegramUserMaterialFromSettings,
   telegramUserProfileFromSettings,
   telegramUserSettingsFromMaterial,
+  telegramUserMessaging,
 } = await import("./descriptor.js");
 
 function flush(): Promise<void> {
@@ -128,8 +129,8 @@ function buildTalker(deps: Parameters<typeof makeTelegramUserDescriptor>[0] = {}
   faults: ReceiveFault[];
   start: () => void;
 } {
-  const desc = makeTelegramUserDescriptor(deps);
-  const talker = driven(desc.capabilities.messaging!.createClient(validCred(), fakeKit().kit));
+  const messaging = telegramUserMessaging(deps);
+  const talker = driven(messaging.createClient(validCred(), fakeKit().kit));
   const faults: ReceiveFault[] = [];
   return {
     talker,
@@ -202,8 +203,8 @@ describe("telegram_user descriptor shape", () => {
 
 describe("telegram_user inbound delivery", () => {
   it("delivers the transport's ChannelMessage as it is, field for field", async () => {
-    const desc = makeTelegramUserDescriptor();
-    const talker = driven(desc.capabilities.messaging!.createClient(validCred(), fakeKit().kit));
+    const messaging = telegramUserMessaging();
+    const talker = driven(messaging.createClient(validCred(), fakeKit().kit));
     const delivered: unknown[] = [];
     talker.start(
       (msg) => void delivered.push(msg),
@@ -406,7 +407,9 @@ const PROFILE = telegramUserProfileFromSettings(SETTINGS) as ProfileRecord;
 function makeRegistry(): ConnectionRegistry {
   const { db } = createTestDb();
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-  registry.register(makeTelegramUserDescriptor({ probeIntervalMs: 1000 }));
+  registry.register(makeTelegramUserDescriptor({ probeIntervalMs: 1000 }), {
+    messaging: telegramUserMessaging({ probeIntervalMs: 1000 }),
+  });
   return registry;
 }
 
@@ -525,6 +528,7 @@ describeMessagingAdapter("telegram_user", () => {
   let id = 0;
   return {
     descriptor: makeTelegramUserDescriptor(),
+    messaging: telegramUserMessaging(),
     credential: validCred(),
     profile: { ...telegramUserProfileFromSettings(SETTINGS) },
     chatId: "dialog-1" as ChatId,
