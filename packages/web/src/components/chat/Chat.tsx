@@ -91,7 +91,7 @@ import {
 } from "@/components/chat/chat-view";
 import { ShareBar } from "@/components/chat/ShareBar";
 import { ChatEdgeBlur } from "@/components/chat/ChatEdgeBlur";
-import { ChatFloorFade } from "@/components/chat/ChatFloorFade";
+import { CHAT_FLOOR_GAP, ChatFloorBlur } from "@/components/chat/ChatFloorBlur";
 import {
   MessageSharingContext,
   type SharedMessageTurn,
@@ -3729,7 +3729,7 @@ export function Chat({
                         data-chat-floor-space
                         aria-hidden
                         className="shrink-0"
-                        style={{ height: floorHeight }}
+                        style={{ height: floorHeight + CHAT_FLOOR_GAP }}
                       />
                     </ScrollArea>
                     {/* The chat under a reply chain in focus takes no comments. */}
@@ -3755,7 +3755,7 @@ export function Chat({
               </div>
               {blankPage ? blankTranscript : null}
               {/* Outside the message-list scope: the same composer stays live
-                  through focus and messages still scroll behind it. A
+                  through focus and messages still scroll behind its blur. A
                   measured spacer inside the list keeps its last row clear. */}
               <div
                 ref={setFloorEl}
@@ -3763,7 +3763,7 @@ export function Chat({
                 className={cn(
                   "pointer-events-none bottom-0 px-3 md:px-6",
                   blankPage ? "sticky" : "absolute inset-x-0",
-                  "z-10 max-md:pointer-events-auto max-md:bg-chat-canvas",
+                  "z-10 max-md:pointer-events-auto",
                   // Presentation mode gives the draft's bottom gap 5x its normal
                   // size so a recording framed on the empty state keeps the
                   // composer clear of the capture's lower edge.
@@ -3774,7 +3774,7 @@ export function Chat({
                       : "pb-[calc(var(--rome-safe-area-bottom)+1rem)] md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]",
                 )}
               >
-                <ChatFloorFade />
+                <ChatFloorBlur />
                 {/* Back to the live tail. It rides the sticky floor rather than the
                     scroller, so it tracks a composer whose height changes with the
                     draft, and it sits in every floor state — scrolling has nothing

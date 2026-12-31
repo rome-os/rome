@@ -59,19 +59,16 @@ async function measureFloor(page: Page) {
       const box = document.querySelector(composerSelector)!.getBoundingClientRect();
       const table = floor.parentElement!.querySelector("table")!.getBoundingClientRect();
       const viewportBottom = window.visualViewport?.height ?? window.innerHeight;
-      const canvas = getComputedStyle(floor.closest('[class~="bg-chat-canvas"]')!).backgroundColor;
       // What a tap would land on, sampled in the gap below the box and in the
       // gutter beside it.
       const below = { x: (box.left + box.right) / 2, y: (box.bottom + viewportBottom) / 2 };
       const beside = { x: box.left / 2, y: (box.top + box.bottom) / 2 };
       const hitsFloor = ({ x, y }: { x: number; y: number }) =>
         floor.contains(document.elementFromPoint(x, y));
-      const fade = floor.querySelector("[data-chat-floor-fade]")!.getBoundingClientRect();
+      const blur = floor.querySelector("[data-chat-floor-blur]")!.getBoundingClientRect();
       return {
-        fadeAboveBox: box.top - fade.top,
-        fadeBelowFloor: fade.bottom - floor.getBoundingClientRect().bottom,
-        floorBackground: getComputedStyle(floor).backgroundColor,
-        canvas,
+        blurAboveBox: box.top - blur.top,
+        blurBelowFloor: blur.bottom - floor.getBoundingClientRect().bottom,
         tableUnderGap: table.top < box.bottom && table.bottom > below.y,
         gapHeight: viewportBottom - box.bottom,
         gutterWidth: box.left,
@@ -84,10 +81,9 @@ async function measureFloor(page: Page) {
   );
 }
 
-function expectOpaqueFloor(geometry: Awaited<ReturnType<typeof measureFloor>>) {
+function expectFloorTakesTaps(geometry: Awaited<ReturnType<typeof measureFloor>>) {
   expect(geometry.gapHeight).toBeGreaterThan(0);
   expect(geometry.gutterWidth).toBeGreaterThan(0);
-  expect(geometry.floorBackground).toBe(geometry.canvas);
   expect(geometry.belowHitsFloor).toBe(true);
   expect(geometry.besideHitsFloor).toBe(true);
 }
@@ -109,7 +105,7 @@ test.describe("on a phone", () => {
     const geometry = await measureFloor(page);
     // The floor's padding covers the home indicator and 1rem more.
     expect(geometry.gapHeight).toBeGreaterThanOrEqual(HOME_INDICATOR_INSET + 16);
-    expectOpaqueFloor(geometry);
+    expectFloorTakesTaps(geometry);
   });
 
   test("history scrolled under the composer stays hidden with the iOS keyboard open", async ({
@@ -126,22 +122,24 @@ test.describe("on a phone", () => {
       .toBeLessThan(KEYBOARD_TOP);
     await scrollTableUnderComposer(page);
 
-    expectOpaqueFloor(await measureFloor(page));
+    expectFloorTakesTaps(await measureFloor(page));
   });
 });
 
 test.describe("on a desktop", () => {
   test.use({ viewport: DESKTOP });
 
-  test("the fade ends at the composer and takes the clicks behind it", async ({ page }) => {
+  test("the blur starts above the composer and the floor takes the clicks behind it", async ({
+    page,
+  }) => {
     await openChat(page);
 
     const floor = page.locator(FLOOR);
     await expect(floor).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(floor).toHaveCSS("pointer-events", "none");
     const geometry = await measureFloor(page);
-    expect(geometry.fadeAboveBox).toBe(16);
-    expect(geometry.fadeBelowFloor).toBe(0);
+    expect(geometry.blurAboveBox).toBe(32);
+    expect(geometry.blurBelowFloor).toBe(0);
     expect(geometry.belowHitsFloor).toBe(true);
     expect(geometry.aboveHitsFloor).toBe(false);
   });

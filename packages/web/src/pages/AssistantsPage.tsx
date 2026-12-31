@@ -11,7 +11,7 @@ import { AgentAvatar } from "@/components/chat/AgentAvatar";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { ChatEdgeBlur } from "@/components/chat/ChatEdgeBlur";
-import { ChatFloorFade } from "@/components/chat/ChatFloorFade";
+import { ChatFloorBlur } from "@/components/chat/ChatFloorBlur";
 import Markdown from "@/components/chat/ChatMarkdown";
 import { MessageRow } from "@/components/chat/MessageRow";
 import { TextBlock } from "@/components/chat/entries/TextBlock";
@@ -218,7 +218,7 @@ function AssistantChat({
         className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain pt-12 scroll-pt-12"
       >
         <div className="flex-1">
-          <div ref={contentRef} className="mx-auto max-w-5xl px-4 pt-4 md:px-6">
+          <div ref={contentRef} className="mx-auto max-w-5xl px-4 py-4 md:px-6">
             {hasOlder && (
               <div className="mb-4 flex flex-col items-center gap-2">
                 {older.isError ? (
@@ -267,16 +267,14 @@ function AssistantChat({
           </div>
         </div>
 
-        {/* Below md the floor paints the canvas and takes pointer events. Its
-            side gutters and bottom padding sit outside the box's blur, and on a
-            phone a transparent strip there shows the transcript beside and
-            below the box, and lets a tap land on a link it hides. From md up
-            ChatFloorFade does this, and leaves the scrollbar in reach. */}
+        {/* ChatFloorBlur hides the transcript behind the floor. Below md the
+            floor also takes pointer events, so a tap in its gutters or bottom
+            padding never lands on a message. */}
         <div
           data-chat-floor
-          className="pointer-events-none sticky bottom-0 z-10 px-3 pb-[calc(var(--rome-safe-area-bottom)+1rem)] max-md:pointer-events-auto max-md:bg-chat-canvas md:px-6 md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]"
+          className="pointer-events-none sticky bottom-0 z-10 px-3 pb-[calc(var(--rome-safe-area-bottom)+1rem)] max-md:pointer-events-auto md:px-6 md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]"
         >
-          <ChatFloorFade />
+          <ChatFloorBlur />
           <div className="pointer-events-auto mx-auto max-w-5xl">
             <ChatComposer
               textOnly
