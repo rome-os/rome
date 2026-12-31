@@ -130,12 +130,14 @@ export const GITHUB_EVENTS: readonly ServiceEventType[] = [
     name,
     description: `${happens} Its data is the webhook's body.`,
     inputSchema: TARGET_SCHEMA,
+    isOf: isOfTarget,
   })),
   {
     name: EVERY_EVENT,
     description:
       "Every event of a repository or an organization. Each is published under its own name.",
     inputSchema: TARGET_SCHEMA,
+    isOf: isOfTarget,
   },
 ];
 

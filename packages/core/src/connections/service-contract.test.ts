@@ -56,7 +56,6 @@ const CONTRACT = {
     revokeAccess: true,
     tools: true,
     events: true,
-    isOf: true,
     createClient: true,
     followWhileBroken: true,
   } satisfies Members<ServiceAdapter>,
