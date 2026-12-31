@@ -14,12 +14,7 @@ import type {
 } from "@rome-os/app-runtime";
 import type { AccountLink } from "@rome/api-types/account-agents";
 import type { AutoFollow, ConnectionIntro } from "./intro.js";
-import type {
-  ChatLink,
-  Community,
-  FinishesOn,
-  NeededSetting,
-} from "@rome/api-types/connection-kinds";
+import type { Community, FinishesOn } from "@rome/api-types/connection-kinds";
 import type { Effect, Scope } from "effect";
 import type {
   CredentialRejected,
@@ -246,6 +241,8 @@ export interface RuntimeKit {
   /** The platform's own id for the account the grant reaches, or null when its
    *  profile names none (`accountIdOf`). */
   readonly accountId: string | null;
+  /** What the sign-in gave of the account, as the ledger keeps it. */
+  readonly profile: ProfileRecord;
   /** What the capabilities keep for themselves while they run, such as
    *  WhatsApp's session keys or a cached key: the grant never changes with
    *  it. It belongs to the grant they were built on, so a new grant starts
@@ -385,17 +382,6 @@ interface KindDeclaration {
    *  rather than displaying sparsely. Generic readers consume only the returned
    *  display object; raw records never cross to generic surfaces. */
   reviveProfile?(record: ProfileRecord): ProfileDisplay;
-  /** The settings on the platform an account of this kind needs but Rome
-   *  cannot read there, from its stored profile, for the guardian to make sure
-   *  of. They never make the connection need setup. Absent means none. */
-  settingsToCheck?(record: ProfileRecord): NeededSetting[];
-  /** How to open a chat with the account on its platform, from its stored
-   *  profile; null for a profile that names no such link. */
-  chatLinkOf?(record: ProfileRecord): ChatLink | null;
-  /** Which field of the revived profile a mention of the account shows:
-   *  the handle unless the kind says otherwise, as Feishu does, whose handle
-   *  is its application id. */
-  mentionedBy?: "handle" | "displayName";
   /** Copies of the credential outside the process (token files, shell auth),
    *  which the connection store keeps in step with each committed save.
    *  Omitted by connection kinds with no such copy — most descriptors. */

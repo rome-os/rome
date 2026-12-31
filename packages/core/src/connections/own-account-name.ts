@@ -1,38 +1,42 @@
 import type { ChannelSummary } from "@rome-os/app-runtime";
 import { accountTitle } from "@rome/api-types/connection-kinds";
 import type { ConnectionRegistry } from "./registry.js";
-import type { ConnectionDescriptor, ProfileDisplay } from "./types.js";
+import type { Connection, ConnectionDescriptor, ProfileDisplay } from "./types.js";
 
 type Held = Pick<ConnectionRegistry, "all" | "grantOf" | "getDescriptor">;
 
-/** The kind of a connection and what its grant's profile shows. Null for a
+/** A connection, its kind and what its grant's profile shows. Null for a
  *  connection Rome does not know; no profile where none can be read. */
 async function shown(
   registry: Held,
   connectionId: string,
-): Promise<{ descriptor: ConnectionDescriptor | null; profile?: ProfileDisplay } | null> {
+): Promise<{
+  connection: Connection;
+  descriptor: ConnectionDescriptor | null;
+  profile?: ProfileDisplay;
+} | null> {
   const connection = registry.all().find((c) => c.id === connectionId);
   if (!connection) return null;
   const descriptor = registry.getDescriptor(connection.connectionKind);
   const grant = await registry.grantOf(connection.id);
-  if (!grant?.profile || !descriptor?.reviveProfile) return { descriptor };
+  if (!grant?.profile || !descriptor?.reviveProfile) return { connection, descriptor };
   try {
-    return { descriptor, profile: descriptor.reviveProfile(grant.profile) };
+    return { connection, descriptor, profile: descriptor.reviveProfile(grant.profile) };
   } catch {
-    return { descriptor };
+    return { connection, descriptor };
   }
 }
 
-/** The name a mention of Rome's account behind a connection shows, from its
- *  grant's profile: the field its kind names (`mentionedBy`), the handle by
- *  default, without a leading `@`. Null for a connection Rome does not know or
- *  a profile without that field. */
+/** The name a mention of Rome's account behind a connection shows, without a
+ *  leading `@`: what its client says (`AccountStatus.mentionedAs`), else the
+ *  handle of its grant's profile. Null for a connection that Rome does not know or
+ *  that does not work now, and where neither names it. */
 export function ownAccountNames(registry: Held): (connectionId: string) => Promise<string | null> {
   return async (connectionId) => {
     const found = await shown(registry, connectionId);
-    const profile = found?.profile;
-    const name =
-      found?.descriptor?.mentionedBy === "displayName" ? profile?.displayName : profile?.handle;
+    if (!found?.connection.isUnlocked("chat")) return null;
+    const { mentionedAs } = found.connection.accountStatus();
+    const name = mentionedAs ? mentionedAs() : found.profile?.handle;
     return name?.trim().replace(/^@/, "") || null;
   };
 }

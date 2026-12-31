@@ -198,7 +198,7 @@ export interface ConnectionView
  *  its status with them. */
 type ConnectionViewBase = Omit<
   ConnectionView,
-  "status" | "install" | "notionPages" | "checking" | "communities"
+  "status" | "install" | "notionPages" | "checking" | "communities" | "settingsToCheck" | "chatLink"
 >;
 
 /** Per-grant extras for the detail view — grant envelope fields the list
@@ -272,12 +272,6 @@ function buildConnectionView(
   const account = accountView(registry.getDescriptor(conn.connectionKind), record);
   const grants = conn.auth.grants();
   const descriptor = registry.getDescriptor(conn.connectionKind);
-  const settingsToCheck =
-    record?.profile && descriptor?.settingsToCheck
-      ? descriptor.settingsToCheck(record.profile)
-      : [];
-  const chatLink =
-    record?.profile && descriptor?.chatLinkOf ? descriptor.chatLinkOf(record.profile) : null;
 
   const display: Record<GrantName, GrantDisplayView | null> = {};
   for (const name of Object.keys(grants)) {
@@ -325,8 +319,6 @@ function buildConnectionView(
     link,
     chatRules: chatRulesOfKind(registry.getDescriptor(conn.connectionKind)),
     chatRuleDefaults: chatRuleDefaultsOfKind(registry.getDescriptor(conn.connectionKind)),
-    ...(settingsToCheck.length > 0 ? { settingsToCheck } : {}),
-    ...(chatLink ? { chatLink } : {}),
   };
 }
 
@@ -533,10 +525,15 @@ async function finishConnectionViews(
       view.state === "working" &&
       (view.install?.installations === null || accountChecking(view.id));
     const communities = accountCommunities(view.id);
+    const account = connectionOf(view.id)?.accountStatus();
+    const settingsToCheck = account?.settingsToCheck?.() ?? [];
+    const chatLink = account?.chatLink?.();
     return {
       ...view,
       ...(checking ? { checking: true as const } : {}),
       ...(communities.length > 0 ? { communities } : {}),
+      ...(settingsToCheck.length > 0 ? { settingsToCheck } : {}),
+      ...(chatLink ? { chatLink } : {}),
       status: connectionStatus({
         grant: view.state,
         accountUnknown: view.accountUnknown === true,
