@@ -299,6 +299,34 @@ describe("which Notion account signed in", () => {
     expect(await reach(registry)).toEqual([{ platform: "notion", accountId: "bot-1" }]);
   });
 
+  it.each([
+    ["the lasting id", "w-2:u-1", { lasting: "w-2:u-1" }],
+    ["the bot", "bot-2", {}],
+  ])("knows an account by %s before one that only has the same name", async (_by, id, material) => {
+    const name = "Acme (yu@acme.com)";
+    const held = async () => [
+      { connectionId: "first", material: {}, account: { id: "bot-1", name } },
+      { connectionId: "second", material, account: { id, name } },
+    ];
+    const person = { subject: "bot-2", login: "Acme", ...PERSON };
+    const access = await accessFromBundle("notion", answer("w-2", "u-1", "bot-2"), person, held);
+    expect(access?.account.id).toBe(id);
+  });
+
+  it.each([
+    ["the workspace has no name", undefined, { subject: "bot-2" }, "yu@acme.com"],
+    ["Notion gives no id", "Acme", {}, "Acme (yu@acme.com)"],
+  ])("does not know an account by its name when %s", async (_case, login, ids, name) => {
+    const held = async () => [
+      { connectionId: "first", material: {}, account: { id: "bot-1", name } },
+    ];
+    const person = { ...ids, login, ...PERSON };
+    const access = accessFromBundle("notion", { accessToken: "t" }, person, held);
+    await (login
+      ? expect(access).rejects.toThrow(/could not tell which Notion account/)
+      : expect(access).resolves.toMatchObject({ account: { id: "bot-2" } }));
+  });
+
   it("adds another workspace beside the first, also one of the same name", async () => {
     const registry = makeRegistry(freshDb(), ["notion"]);
     const signIn = (workspace: string, bot: string) =>

@@ -557,10 +557,10 @@ export class ConnectionRegistry {
    *  connection of the kind. Where the kind holds several accounts, the account the
    *  grant reaches decides over all of these: the connection that has it is fixed, and
    *  an account no connection has gets a new one. So the answer may be another
-   *  connection than the one addressed, which then stays as it was. A grant whose
-   *  account cannot be read is refused once such a kind has a connection (a
-   *  sign-in then grants nothing), unless it addresses one whose own account is
-   *  unknown. A sign-in also grants nothing while another kind connects the service.
+   *  connection than the one addressed, which then stays as it was. A grant with no
+   *  account is not refused here: a sign-in whose service names its accounts fails by
+   *  itself when it is told none. A sign-in grants nothing while another kind connects
+   *  the service.
    *  Refused while the
    *  connection is still disconnecting (a sign-in
    *  then grants nothing and is not refused), and, where the kind holds one

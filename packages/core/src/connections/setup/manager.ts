@@ -251,7 +251,11 @@ export class SetupManager {
       ...(target.connectionId ? { connectionId: target.connectionId } : {}),
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
       ...(opts.address ? { address: opts.address } : {}),
-      held: () => this.#deps.registry.grantsOf(target.connectionKind),
+      held: async () => {
+        const accounts = await this.#deps.registry.grantsOf(target.connectionKind);
+        const isFixed = (it: HeldGrant) => it.connectionId === target.connectionId;
+        return [...accounts.filter(isFixed), ...accounts.filter((it) => !isFixed(it))];
+      },
     });
     const managed: Managed = {
       cid,

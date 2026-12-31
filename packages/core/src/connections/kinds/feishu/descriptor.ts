@@ -41,12 +41,7 @@ import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn, SetupForm, SetupFormFieldOption, SetupView } from "../../setup/types.js";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import type { ChatId } from "../../types.js";
-import type {
-  ConnectionDescriptor,
-  ProfileDisplay,
-  ProfileRecord,
-  SecretRecord,
-} from "../../types.js";
+import type { ConnectionDescriptor, ProfileDisplay, SecretRecord } from "../../types.js";
 import { directoryPage } from "../../directory-page.js";
 import { createLogger } from "../../../logger.js";
 import { FEISHU_CHAT_RULES } from "@rome/api-types/chat-rules";

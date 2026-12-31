@@ -172,6 +172,22 @@ describe("SetupManager", () => {
     expect(seen).toBe("acct-member");
   });
 
+  it("tells the setup of the connection it fixes before the others", async () => {
+    let seen: string[] = [];
+    const seed = [mkConn("one", "discord"), mkConn("two", "discord")];
+    const { registry } = fakeRegistry(
+      (interact, ctx) =>
+        Effect.gen(function* () {
+          seen = (yield* promised(() => ctx.held())).map(({ connectionId }) => connectionId);
+          return yield* discordSetup(interact, ctx);
+        }),
+      seed,
+    );
+    registry.grantsOf = async () => seed.map(({ id }) => ({ connectionId: id, material: {} }));
+    await new SetupManager({ registry }).start({ connectionKind: "discord", connectionId: "two" });
+    await expect.poll(() => seen).toEqual(["two", "one"]);
+  });
+
   it("starts afresh for a different person, and re-attaches the same person", async () => {
     const { registry } = fakeRegistry(discordSetup);
     const mgr = new SetupManager({ registry });

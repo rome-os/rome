@@ -213,7 +213,7 @@ export interface SetupContext {
    *  it. May hold a key, so no error, log or view carries it. */
   readonly address?: string;
   /** The accounts of the service Rome has at the moment it is asked, each with what
-   *  its credential holds. */
+   *  its credential holds. The one the setup fixes comes first. */
   held(): Promise<readonly HeldGrant[]>;
 }
 

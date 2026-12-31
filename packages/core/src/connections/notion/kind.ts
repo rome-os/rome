@@ -2,7 +2,6 @@ import { Effect } from "effect";
 import { z } from "zod";
 import { accountOf, type OAuthKind, type SignedIn } from "../oauth/oauth-kind.js";
 import { promised } from "../promised.js";
-import type { HeldGrant } from "../registry.js";
 import { notion } from "./adapter.js";
 
 /** The part of Notion's answer to a sign-in that says whose access to what it is. */
@@ -22,13 +21,17 @@ const accessOf = Effect.fnUntraced(function* ({ credential, person, answer, held
   const who = email ?? displayName;
   // "Acme (yu@acme.com)". The workspace alone would not do, as two can share one name.
   const name = login && who ? `${login} (${who})` : (login ?? who ?? "Notion");
-  // An account connected before Rome kept the lasting id is known by what it has.
-  const isIt = ({ material, account }: HeldGrant) =>
-    lasting && material.lasting
-      ? material.lasting === lasting
-      : !!account &&
-        (account.id === (lasting ?? botId) || account.id === botId || account.name === name);
-  const known = (yield* promised(held)).find(isIt);
+  const accounts = yield* promised(held);
+  // An account connected before Rome kept the lasting id is known by the bot, or else by its
+  // name, which two workspaces can share.
+  const older = accounts.filter(({ material }) => !lasting || !material.lasting);
+  const known =
+    accounts.find(
+      ({ material, account }) =>
+        lasting && (material.lasting === lasting || account?.id === lasting),
+    ) ??
+    older.find(({ account }) => botId && account?.id === botId) ??
+    (login && (lasting ?? botId) ? older.find(({ account }) => account?.name === name) : undefined);
   return {
     credential: lasting
       ? { ...credential, material: { ...credential.material, lasting } }
