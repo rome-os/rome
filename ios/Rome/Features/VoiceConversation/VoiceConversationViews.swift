@@ -47,8 +47,9 @@ struct VoiceConversationCard: View {
     /// Folds the card back into the avatar.
     let onFold: () -> Void
 
-    /// The bar's width where there is room, as on an iPad.
-    static let width: CGFloat = 400
+    /// The bar's most width: as long as the message field on every iPhone. On
+    /// an iPad the field runs on, and the bar keeps Mute and End close.
+    static let width: CGFloat = 440
     static let buttonSize: CGFloat = 48
     /// Between a button and the bar's end.
     static let buttonInset: CGFloat = 10
