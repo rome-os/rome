@@ -40,15 +40,16 @@ One client serves an account's calls and events. Gmail's reads in the background
 
 Signing in to Rome with GitHub also gives access, without a page of a sign-in. Its provider turns that handoff into an `Access`, and the connection layer saves it through the same function that ends each `signIn`.
 
-The messaging layer's contract is today's `MessagingAdapter` (`messaging/adapter.ts`) with two facts added that the layer needs of every app: `platform(access)`, and `whose: "rome" | "person"`, whether the account is Rome's own bot or the person's. Its client's `status` says two things more: the name a mention of the account shows, and for LINE the settings to check and the chat link, not shown while its sign-in is broken. Reading mail is a third contract, `MailReader`, declared by its readers (`mail-reader.ts`): the Concierge's brief, the mail search and Dream. Registration is `register(service, { savedAs?, messaging?, mailReader?, listing? })`. A service with a `mailReader` has accounts that can be read, also one whose sign-in is broken.
+The messaging layer's contract is today's `MessagingAdapter` (`messaging/adapter.ts`) with two facts added that the layer needs of every app: `platform(access)`, and `whose: "rome" | "person"`, whether the account is Rome's own bot or the person's. Its client's `status` says two things more: the name a mention of the account shows, and for LINE the settings to check and the chat link, not shown while its sign-in is broken. Reading mail is a third contract, `MailReader`, declared by its readers (`mail-reader.ts`): the Concierge's brief, the mail search and Dream. Registration is `register(service, { savedAs?, messaging?, mailReader? })`. A service with a `mailReader` has accounts that can be read, also one whose sign-in is broken.
 
 ## Rule
 
-A member belongs in `Service` only when it means something for any service. What is true of a few leaves it, by who knows it first:
+A member belongs in `Service` when it means something for any service and nothing already declared says it. Moving a member to another interface that the service still fills is no reduction, so it is not done. A member leaves only in one of these ways:
 
-- The service knows it: the reader declares a contract for it, and the service answers it in its own folder (`MessagingAdapter`, `MailReader`, the list's `Listing`).
-- Rome decides it: a table in the part that decides.
-- It follows from something already declared: no table and no member.
+- It goes for good, because the job is done without it.
+- It follows from something already declared.
+- It is a contract of its own with its own reader and its own behavior, as messaging and `MailReader`.
+- It is Rome's decision and not the service's fact: a table in the part that decides.
 
 ## Where each field of today goes
 
@@ -57,7 +58,8 @@ A member belongs in `Service` only when it means something for any service. What
 | connectionKind, serviceId | `id`. The name a connection is saved under goes to the registration (`savedAs`), where it is not `id`. No saved data is renamed. GitHub's two ways stay two entries with one `id` |
 | label | `name` |
 | romesOwnAccount, added.open | `Access.noSignIn`: both say that nobody signs in to the account, so there is one. The migration sets it on the stored accounts of Email, Agents and Rome's Discord app |
-| needsRomeCloud, finishesOn, agentSummary | `Listing`, which the list declares and each service answers in its own folder. The connection layer reads none of it. A sign-in that needs Rome Cloud fails by itself with the reason |
+| needsRomeCloud | goes for good: a sign-in that needs Rome Cloud fails by itself with the reason. Users notice, on a Rome that is not linked to Rome Cloud: the reason shows after the click, not before |
+| finishesOn, agentSummary | stay: 11 and 16 of the 17 kinds fill them |
 | deprecated, unlisted, the SHOW_* settings, LINE's trial gate | what this Rome offers: Rome's decision, in `offered-kinds.ts` |
 | adapter or auth, onDisconnect | `signIn`, `renew`, `revoke`, `tools`, `events`, `open` |
 | address | `Held.address`, only for an address the person gave. Shopify's is its account's id |

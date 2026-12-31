@@ -1,4 +1,5 @@
 // The contract the connection layer declares and every service implements.
+import type { FinishesOn } from "@rome/api-types/connection-kinds";
 import type { Effect, Scope } from "effect";
 import type { CredentialRejected, NotTakenBack, RenewalUnavailable } from "../errors.js";
 import type { ServiceClient as Today, ServiceEventType, ServiceTool } from "../service-adapter.js";
@@ -9,6 +10,11 @@ export interface Service {
   /** Leads the name of its tools, `gmail:send`. Never changes: routines store it. */
   readonly id: string;
   readonly name: string;
+  /** One sentence or two for agents: what Rome can do with it and what it cannot. */
+  readonly agentSummary?: string;
+  /** Where the sign-in can be finished, when not on every client: `"web"` for one that asks for a
+   *  form, `"computer"` for one that needs a device apart from the phone, as a QR code. */
+  readonly finishesOn?: FinishesOn;
 
   /** Has a person give Rome access to one account. It fails with a message the person reads. */
   signIn(
