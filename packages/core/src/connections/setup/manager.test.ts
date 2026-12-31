@@ -662,6 +662,23 @@ describe("SetupManager", () => {
     expect(mgr.activeFor("discord")).toBeNull();
   });
 
+  it("refuses a reconnect it may not start also when its account cannot be read", async () => {
+    const { registry } = fakeRegistry(discordSetup, [mkConn("c1")]);
+    const mgr = new SetupManager({
+      registry: {
+        ...registry,
+        admitSetup: async () => ({ admitted: false, why: "stuck" }),
+        heldOf: async () => {
+          throw new Error("disk I/O error");
+        },
+      },
+    });
+
+    await expect(
+      mgr.start({ connectionKind: "discord", connectionId: "c1" }),
+    ).rejects.toBeInstanceOf(SetupRefusedError);
+  });
+
   it("waits at shutdown for a replaced setup whose grant is still landing", async () => {
     const { registry } = fakeRegistry(discordSetup);
     let land!: () => void;

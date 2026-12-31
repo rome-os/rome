@@ -84,10 +84,10 @@ export type SetupAdmission =
   | { admitted: true }
   | { admitted: false; why: "gone" | "disconnecting" | "stuck" | "held" };
 
-/** How {@link ConnectionRegistry.giveGrant} writes. */
 /** The access of a sign-in, its account left out by one that did not say whose it is. */
 export type GivenAccess = Omit<Access, "account"> & Partial<Pick<Access, "account">>;
 
+/** How {@link ConnectionRegistry.giveGrant} writes. */
 export interface GiveGrantOptions {
   /** A participant run in the grant's transaction (an own-account connect's write),
    *  with the connection the grant is written to. */

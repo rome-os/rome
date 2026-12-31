@@ -210,7 +210,8 @@ export class SetupManager {
     const admission = await this.#deps.registry.admitSetup(target);
     const readHeld = () => this.#deps.registry.heldOf(target.connectionKind);
     const isFixed = (it: Held) => it.connection === target.connectionId;
-    const again = target.connectionId ? (await readHeld()).find(isFixed) : undefined;
+    const again =
+      admission.admitted && target.connectionId ? (await readHeld()).find(isFixed) : undefined;
     // Checked after the await: `stop()` runs outside the mailbox, and from
     // here to the session's install nothing awaits, so a stop either sees the
     // session or this start sees the stop.

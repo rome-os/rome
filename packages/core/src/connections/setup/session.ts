@@ -79,7 +79,6 @@ interface Standing {
 const runtime = makeFiberRuntime();
 
 export class SetupSession {
-  readonly #deps: SetupSessionDeps;
   readonly #workingView: SetupView;
   readonly #running: Fiber.Fiber<void>;
   readonly #standing: SubscriptionRef.SubscriptionRef<Standing>;
@@ -94,7 +93,6 @@ export class SetupSession {
   #granting = false;
 
   constructor(deps: SetupSessionDeps) {
-    this.#deps = deps;
     this.#workingView = deps.workingView ?? DEFAULT_WORKING_VIEW;
     this.#standing = runtime.runSync(
       SubscriptionRef.make<Standing>({
@@ -105,7 +103,7 @@ export class SetupSession {
     );
     // Subscribed before the coroutine can park.
     this.#firstPark = this.#until((s) => s.parked || s.terminal);
-    this.#running = runtime.runFork(this.#coroutine());
+    this.#running = runtime.runFork(this.#coroutine(deps));
   }
 
   /** Resolves once the coroutine has reached its first stable state (its first
@@ -221,9 +219,14 @@ export class SetupSession {
   }
 
   /** The coroutine, then its commit, ending the setup `done` or `failed`. A
-   *  cancel interrupts it, and has already ended the setup `cancelled`. */
-  #coroutine(): Effect.Effect<void> {
-    const { startedBy, on = { held: async () => [] } } = this.#deps;
+   *  cancel interrupts it, and has already ended the setup `cancelled`. Only it holds
+   *  `on`, whose `again` has a credential: an ended session is kept for polling. */
+  #coroutine({
+    fn,
+    commit,
+    startedBy,
+    on = { held: async () => [] },
+  }: SetupSessionDeps): Effect.Effect<void> {
     const person: Person = {
       ...(startedBy ? { romeCloudAccount: startedBy } : {}),
       step: (wait) => this.#step(wait),
@@ -242,11 +245,11 @@ export class SetupSession {
     // In a later turn: a setup that asks nothing may commit before its maker
     // holds the session.
     return Effect.yieldNow.pipe(
-      Effect.andThen(Effect.suspend(() => this.#deps.fn(person, on))),
+      Effect.andThen(Effect.suspend(() => fn(person, on))),
       Effect.flatMap((grant) =>
         // The one durable write; `done` is set only after it resolves.
         Effect.map(
-          promised((signal) => this.#deps.commit(grant, signal)),
+          promised((signal) => commit(grant, signal)),
           (committed): SetupState => ({
             status: "done",
             grant: { summary: grant.summary, ...committed },

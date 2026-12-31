@@ -73,7 +73,8 @@ export interface AddedServices {
     | { status: "ready"; address: string }
     | { status: "already_added"; id: string; name: string }
     | { status: "not_an_address"; message: string };
-  /** Joins the transaction that writes `access`, which a sign-in to the service gave.
+  /** Joins the transaction that writes `access`: the object a sign-in to the service gave,
+   *  not a copy.
    *  Throws when the name or the address is taken by then. Does nothing for the id of a
    *  built-in kind. */
   save(tx: DrizzleTx, id: string, connectionId: string, access: Access): void;
