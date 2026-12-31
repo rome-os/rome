@@ -123,7 +123,7 @@ per-app grant, approval, or audit.
 
 **Contracts:**
 
-- A provider operation is invisible until its Connection descriptor explicitly opts it
+- A provider operation is invisible until its service's code explicitly opts it
   into app use (`appAccess`). An app cannot reach an arbitrary HTTP request, provider
   client, credential read, or global Connection mutation.
 - `list` returns every Connection that offers app operations. `describe` and
