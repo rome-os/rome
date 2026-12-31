@@ -1,8 +1,8 @@
-// Starting a connection's setup for one grant, as the Connections page's
+// Starting a connection's setup, as the Connections page's
 // Connect does (`POST /api/connections/:id/grants/:name/setup`) and as core's
 // connect card does in the chat. Vocabulary: docs/design/connections.md.
 
-import { ADDED_SERVICE_GRANT, type AddedServices, alreadyConnectedAs } from "../added-services.js";
+import { type AddedServices, alreadyConnectedAs } from "../added-services.js";
 import { accessOf } from "../access.js";
 import type { ConnectionRegistry } from "../registry.js";
 import {
@@ -72,7 +72,6 @@ export async function startAddedServiceSetup(
     return await startConnectionSetup(deps, {
       ...starter,
       idOrKind: prepared.id,
-      grant: ADDED_SERVICE_GRANT,
     });
   } finally {
     prepared.release();
@@ -80,7 +79,7 @@ export async function startAddedServiceSetup(
 }
 
 /**
- * Starts the setup for `grant` of what `idOrKind` addresses, or re-attaches to
+ * Starts the setup of what `idOrKind` addresses, or re-attaches to
  * the one running there. `idOrKind` is a connection id, to fix that
  * connection, or a connection kind, to connect a new one. `force` cancels a
  * live setup and starts a fresh one. A connection a failed removal left behind
@@ -90,18 +89,17 @@ export async function startConnectionSetup(
   deps: SetupStartDeps,
   request: SetupStarter & {
     idOrKind: string;
-    grant: string;
     force?: boolean;
     /** The new address of an added service, for a reconnect that changes it. */
     address?: string;
   },
 ): Promise<SetupStartOutcome> {
   const { registry, manager } = deps;
-  const { idOrKind, grant, force = false, startedBy, returnOrigin } = request;
+  const { idOrKind, force = false, startedBy, returnOrigin } = request;
   const target = resolveTarget(registry, idOrKind);
   if (!target) return refused(404, "Unknown connection.");
   // Checked before anything below touches the account, so a start for a
-  // grant with no setup changes nothing.
+  // kind with no setup changes nothing.
   const descriptor = registry.getDescriptor(target.connectionKind);
   if (!target.connectionId) {
     const offered = descriptor?.added
@@ -109,8 +107,8 @@ export async function startConnectionSetup(
       : await deps.offered(target.connectionKind);
     if (!offered) return refused(404, "This kind of connection is not offered yet.");
   }
-  if (descriptor?.grant !== grant || !accessOf(descriptor).requestAccess) {
-    return refused(404, "No setup for this grant.");
+  if (!descriptor || !accessOf(descriptor).requestAccess) {
+    return refused(404, "This kind of connection has no setup.");
   }
   let address: string | undefined;
   if (request.address !== undefined) {
@@ -122,7 +120,7 @@ export async function startConnectionSetup(
     address = judged.address;
   }
   try {
-    const started = await manager.start(target, grant, {
+    const started = await manager.start(target, {
       force,
       ...(startedBy ? { startedBy } : {}),
       ...(address ? { address } : {}),
@@ -135,7 +133,7 @@ export async function startConnectionSetup(
     return { status: "started", started };
   } catch (err) {
     if (err instanceof NoSetupError) {
-      return refused(404, "No setup for this grant.");
+      return refused(404, "This kind of connection has no setup.");
     }
     // An account that connects again starts fresh, so the card of a
     // disconnected account offers no setup into it. Its card goes on the next

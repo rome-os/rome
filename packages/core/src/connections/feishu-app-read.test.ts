@@ -51,7 +51,6 @@ function harness(answer?: (endpoint: Endpoint) => unknown) {
     await registry.giveGrant(
       "feishu",
       connection.id,
-      "app",
       {
         material: { appId: bot, appSecret: "synthetic-only", domain: "feishu" },
         expiresAt: "never",

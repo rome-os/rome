@@ -18,7 +18,6 @@ export const githubGrantProfileSchema = z
 export type GithubGrantProfile = z.infer<typeof githubGrantProfileSchema>;
 
 export const githubKind: OAuthKind = {
-  grant: "user",
   profile: accountProfile(githubGrantProfileSchema, (profile) => ({
     displayName: profile.displayName,
     handle: profile.login,

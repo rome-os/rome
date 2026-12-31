@@ -166,7 +166,7 @@ describe("a refused GitHub token", () => {
     const { fetch } = setup(ok);
     // GitHub takes the token at /user and refuses it for the call.
     fetch.mockImplementation(async (url) => (url.pathname === "/user" ? ok() : refused()));
-    const connection = await registry.giveGrant("github", undefined, "user", credential, {
+    const connection = await registry.giveGrant("github", undefined, credential, {
       login: "octocat",
     });
     const args = { path: "/repos/o/r", method: "GET" };

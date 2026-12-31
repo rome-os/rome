@@ -233,7 +233,6 @@ describe("the LINE kind", () => {
       const connection = await registry.giveGrant(
         "line",
         undefined,
-        "bot",
         { material: { channelId: "1", channelSecret: "right", botUserId }, expiresAt: "never" },
         { botUserId, basicId: null, displayName: botUserId },
         { newConnection: true },

@@ -3,7 +3,7 @@
 //   2. fault mapping — a fake DiscordAdapter (rs.mock of ../../connections/kinds/discord/discord.js)
 //      captures the descriptor's `onGatewayFault` wiring and lets us drive a
 //      login rejection (DiscordjsError) and live gateway faults, asserting they
-//      surface as CredentialRejected{ grant: "bot" } vs. Disconnected.
+//      surface as CredentialRejected vs. Disconnected.
 //
 // The real DiscordAdapter constructs a live discord.js Client (gateway I/O), so
 // unlike telegram's transformer seam we mock the adapter module wholesale — the
@@ -436,7 +436,7 @@ describe("discord descriptor shape", () => {
         response: { status: 401, headers: {}, body: { message: "Unauthorized" } },
       };
       const { ask, faults } = running();
-      await expect(ask()).rejects.toMatchObject({ name: "CredentialRejected", grant: "bot" });
+      await expect(ask()).rejects.toMatchObject({ name: "CredentialRejected" });
       expect(faults).toEqual([expect.objectContaining({ name: "CredentialRejected" })]);
     });
   });
@@ -492,21 +492,19 @@ describe("discord inbound delivery", () => {
 });
 
 describe("discord Talker fault mapping", () => {
-  it("maps a login TokenInvalid to CredentialRejected{ grant: 'bot' }", async () => {
+  it("maps a login TokenInvalid to CredentialRejected", async () => {
     const h = buildTalker(discordError(DiscordjsErrorCodes.TokenInvalid));
     h.start();
     await flush();
     expect(h.faults).toHaveLength(1);
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
-    expect((h.faults[0] as CredentialRejected).grant).toBe("bot");
   });
 
-  it("maps a login DisallowedIntents to CredentialRejected{ grant: 'bot' }", async () => {
+  it("maps a login DisallowedIntents to CredentialRejected", async () => {
     const h = buildTalker(discordError(DiscordjsErrorCodes.DisallowedIntents));
     h.start();
     await flush();
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
-    expect((h.faults[0] as CredentialRejected).grant).toBe("bot");
   });
 
   it("maps a non-auth login failure to Disconnected", async () => {
@@ -525,13 +523,12 @@ describe("discord Talker fault mapping", () => {
     expect(h.faults[0]).not.toBeInstanceOf(CredentialRejected);
   });
 
-  it("routes a live 'credential' gateway fault to CredentialRejected{ grant: 'bot' }", async () => {
+  it("routes a live 'credential' gateway fault to CredentialRejected", async () => {
     const h = buildTalker();
     h.start();
     fakeState.lastConfig?.onGatewayFault?.({ kind: "credential", cause: new Error("invalidated") });
     await flush();
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
-    expect((h.faults[0] as CredentialRejected).grant).toBe("bot");
   });
 
   it("routes a live 'transport' gateway fault to Disconnected", async () => {

@@ -145,7 +145,7 @@ describe("the Connections page's Connect", () => {
           body: "{}",
         }),
     );
-    expect(start).toHaveBeenCalledWith(expect.anything(), "user", {
+    expect(start).toHaveBeenCalledWith(expect.anything(), {
       force: false,
       startedBy: "acct-member",
       origin: { owner: "visitor:acct-member" },

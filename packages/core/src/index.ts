@@ -1057,7 +1057,7 @@ async function main() {
     isConnected: () => connectionRegistry.find(AGENTS_KIND).some((conn) => conn.isUnlocked("chat")),
   });
   const agentNameResolver = createAgentNames(listedAgents);
-  // Grant setups: in-memory session store keyed per grant,
+  // Grant setups: in-memory session store keyed by connection,
   // sharing the registry (descriptor lookup + terminal write). A connect signed
   // in as the guardian's own account gives it to the guardian. Drives the generic setup
   // routes; created here so descriptors registered later expose their setup.
@@ -1268,7 +1268,7 @@ async function main() {
   const systemPrompts = createSystemPrompts({
     sources: createPromptSources({
       // The provisioned inbox address lives on the live adapter (built from the
-      // `inbox` grant); no settings fallback — the row carries pure config only.
+      // grant); no settings fallback — the row carries pure config only.
       emailAddress: () => emailAdapterRef?.getAddress() || undefined,
       publicOrigin: () => getConfiguredInstanceOrigin() ?? undefined,
     }),

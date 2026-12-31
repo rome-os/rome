@@ -5,7 +5,7 @@ import { runSetup } from "../test-fixtures.js";
 // shopify), exercised over a REAL ConnectionRegistry + drizzle grant ledger. This
 // descriptors own grant state and each provider's service. The contracts under test are:
 //
-//   1. Shape: one grant per provider (github/google `user`, shopify `store`),
+//   1. Shape: one grant per provider,
 //      an Act for each.
 //   2. Grant lifecycle: import → authorized; revoke → unauthorized.
 //   3. Boot rehydration: a fresh registry over the same ledger rehydrates the
@@ -43,12 +43,12 @@ function makeLedger(): ConnectionsRepository {
   return new DrizzleConnectionsRepository(db);
 }
 
-const CASES: Array<[OAuthProvider, string, Record<string, string>]> = [
-  ["github", "user", { accessToken: "gho_live" }],
-  ["google", "user", { accessToken: "ya29.live", refreshToken: "1//refresh" }],
-  ["shopify", "store", { accessToken: "shpat_live", refreshToken: "shprt_live" }],
-  ["microsoft", "user", { accessToken: "eyJ.live", refreshToken: "M.refresh" }],
-  ["notion", "workspace", { accessToken: "ntn_live", refreshToken: "ntn_refresh" }],
+const CASES: Array<[OAuthProvider, Record<string, string>]> = [
+  ["github", { accessToken: "gho_live" }],
+  ["google", { accessToken: "ya29.live", refreshToken: "1//refresh" }],
+  ["shopify", { accessToken: "shpat_live", refreshToken: "shprt_live" }],
+  ["microsoft", { accessToken: "eyJ.live", refreshToken: "M.refresh" }],
+  ["notion", { accessToken: "ntn_live", refreshToken: "ntn_refresh" }],
 ];
 
 describe("OAuth connection kinds' display labels", () => {
@@ -187,25 +187,25 @@ describe("OAuth profile revival", () => {
 
 describe.each(
   CASES,
-)("OAuth connection-state descriptor [%s, drizzle ledger]", (provider, grant, material) => {
+)("OAuth connection-state descriptor [%s, drizzle ledger]", (provider, material) => {
   afterEach(() => {
     rs.restoreAllMocks();
     while (openDbs.length) openDbs.pop()?.();
   });
 
-  it(`declares one \`${grant}\` grant and a service`, async () => {
+  it("starts with no access and declares a service", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(oauthDescriptor(provider));
     const conn = await registry.connect(provider);
 
     expect(conn.connectionKind).toBe(provider);
-    expect(conn.auth.grants()).toEqual({ [grant]: "unauthorized" });
+    expect(conn.grantState()).toBe("unauthorized");
     // The service opens only after authorization.
     expect(conn.act).toBeNull();
     expect(conn.isUnlocked("chat")).toBe(false);
     expect(conn.status()).toEqual({
       chat: { state: "unsupported" },
-      act: { state: "needs-auth", missingGrants: [grant] },
+      act: { state: "needs-auth" },
     });
   });
 
@@ -214,8 +214,8 @@ describe.each(
     registry.register(oauthDescriptor(provider));
     const conn = await registry.connect(provider);
 
-    await registry.giveGrant(conn.connectionKind, conn.id, grant, credential(material));
-    expect(conn.auth.grants()[grant]).toBe("authorized");
+    await registry.giveGrant(conn.connectionKind, conn.id, credential(material));
+    expect(conn.grantState()).toBe("authorized");
   });
 
   it("rehydrates the authorized grant on a fresh registry over the same ledger", async () => {
@@ -224,7 +224,7 @@ describe.each(
     const registry = new ConnectionRegistry({ repository: ledger });
     registry.register(oauthDescriptor(provider));
     const conn = await registry.connect(provider);
-    await registry.giveGrant(conn.connectionKind, conn.id, grant, credential(material));
+    await registry.giveGrant(conn.connectionKind, conn.id, credential(material));
 
     // Second registry over the SAME ledger: boot rehydration restores the grant.
     const registry2 = new ConnectionRegistry({ repository: ledger });
@@ -233,7 +233,7 @@ describe.each(
 
     const rehydrated = registry2.find(provider)[0];
     expect(rehydrated).toBeDefined();
-    expect(rehydrated.auth.grants()[grant]).toBe("authorized");
+    expect(rehydrated.grantState()).toBe("authorized");
   });
 
   it("loads an EXPIRED credential as it is, and the renewal pass degrades it: romeCloudOAuth renew is refused", async () => {
@@ -244,11 +244,11 @@ describe.each(
     const conn = await registry.connect(provider);
     // A bundle that carried an explicit expiry, now past (google's tokens
     // always do; github only if the provider ever sends one).
-    await registry.giveGrant(conn.connectionKind, conn.id, grant, {
+    await registry.giveGrant(conn.connectionKind, conn.id, {
       material,
       expiresAt: new Date(Date.now() - 60_000),
     });
-    expect(conn.auth.grants()[grant]).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
 
     // Boot: load() keeps the expired credential. The renewal pass renews it
     // once via the scheme — romeCloudOAuth has no refresh exchange, so renew()
@@ -257,10 +257,10 @@ describe.each(
     const registry2 = new ConnectionRegistry({ repository: ledger });
     registry2.register(oauthDescriptor(provider));
     await registry2.load();
-    expect(registry2.find(provider)[0].auth.grants()[grant]).toBe("authorized");
+    expect(registry2.find(provider)[0].grantState()).toBe("authorized");
 
     await registry2.renewExpiring(60_000);
-    expect(registry2.find(provider)[0].auth.grants()[grant]).toBe("degraded");
+    expect(registry2.find(provider)[0].grantState()).toBe("degraded");
   });
 });
 
@@ -320,7 +320,6 @@ describe.each([
   // A Notion grant expires only when Notion's token response states a lifetime.
   "notion",
 ] as const)("expiring OAuth grant renewal [%s, drizzle ledger]", (provider) => {
-  const grant = { google: "user", shopify: "store", notion: "workspace" }[provider];
   afterEach(() => {
     rs.restoreAllMocks();
     while (openDbs.length) openDbs.pop()?.();
@@ -351,7 +350,7 @@ describe.each([
     });
     registry.register(makeOAuthProviderDescriptor(provider, setupDeps(refresh), NO_POSTED_EVENTS));
     const conn = await registry.connect(provider);
-    await registry.giveGrant(conn.connectionKind, conn.id, grant, {
+    await registry.giveGrant(conn.connectionKind, conn.id, {
       material: { accessToken: "shpat_old", refreshToken: "shprt_old" },
       expiresAt: new Date(Date.now() + expiresInMs),
     });
@@ -376,7 +375,7 @@ describe.each([
 
     await registry2.renewExpiring(60_000);
     expect(refresh).toHaveBeenCalledWith("shprt_old");
-    expect(registry2.find(provider)[0].auth.grants()[grant]).toBe("authorized");
+    expect(registry2.find(provider)[0].grantState()).toBe("authorized");
     expect(await storedAccessToken(ledger, conn.id)).toBe("shpat_new");
   });
 
@@ -390,7 +389,7 @@ describe.each([
 
     await registry.renewExpiring(10 * 60_000);
     expect(refresh).toHaveBeenCalledWith("shprt_old");
-    expect(conn.auth.grants()[grant]).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
     expect(await storedAccessToken(ledger, conn.id)).toBe("shpat_new");
   });
 
@@ -404,7 +403,7 @@ describe.each([
     await registry.renewExpiring(10 * 60_000);
 
     expect(refresh).toHaveBeenCalled();
-    expect(conn.auth.grants()[grant]).toBe("degraded");
+    expect(conn.grantState()).toBe("degraded");
   });
 
   it("keeps a still-valid grant when an early refresh gets no answer, so the next pass can retry", async () => {
@@ -417,7 +416,7 @@ describe.each([
     await registry.renewExpiring(10 * 60_000);
 
     expect(refresh).toHaveBeenCalled();
-    expect(conn.auth.grants()[grant]).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
     expect(await storedAccessToken(ledger, conn.id)).toBe("shpat_old");
   });
 
@@ -429,11 +428,11 @@ describe.each([
     const { registry, conn } = await connectedRegistry(ledger, refresh, -1_000);
 
     await registry.renewExpiring(10 * 60_000);
-    expect(conn.auth.grants()[grant]).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
 
     refresh.mockImplementation(async () => renewed());
     await registry.renewExpiring(10 * 60_000);
-    expect(conn.auth.grants()[grant]).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
     expect(await storedAccessToken(ledger, conn.id)).toBe("shpat_new");
   });
 
@@ -449,7 +448,7 @@ describe.each([
 
     await registry.renewExpiring(10 * 60_000);
     await registry.renewExpiring(10 * 60_000);
-    expect(conn.auth.grants()[grant]).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
 
     refresh.mockImplementation(async () => renewed());
     await registry.renewExpiring(10 * 60_000);
@@ -469,7 +468,7 @@ describe.each([
     );
     await registry2.load();
 
-    expect(registry2.find(provider)[0].auth.grants()[grant]).toBe("authorized");
+    expect(registry2.find(provider)[0].grantState()).toBe("authorized");
   });
 
   it("never lets a renewal in flight overwrite a reconnect that lands meanwhile", async () => {
@@ -490,7 +489,6 @@ describe.each([
     const reconnect = registry.giveGrant(
       provider,
       conn.id,
-      grant,
       {
         material: { accessToken: "shpat_reconnected", refreshToken: "shprt_reconnected" },
         expiresAt: new Date(Date.now() + 60 * 60_000),
@@ -512,6 +510,6 @@ describe.each([
 
     await registry.renewExpiring(10 * 60_000);
 
-    expect(conn.auth.grants()[grant]).toBe("degraded");
+    expect(conn.grantState()).toBe("degraded");
   });
 });

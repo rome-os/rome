@@ -89,7 +89,6 @@ function talkKind(
       connectionKind: service,
       agentSummary: "A service for tests.",
       needsRomeCloud: false,
-      grant: "bot",
       auth: pasted(),
     },
   };
@@ -130,7 +129,6 @@ describe("channelList", () => {
       connectionKind: "github",
       agentSummary: "A service for tests.",
       needsRomeCloud: false,
-      grant: "user",
       ...fakeService(makeFakeActorFactory(), pasted()),
     };
     const { channels } = setup([
@@ -169,7 +167,7 @@ describe("channelList", () => {
     );
 
     const connection = await registry.connect("telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+    await registry.giveGrant(connection.connectionKind, connection.id, {
       material: { token: "t" },
       expiresAt: "never",
     });
@@ -189,7 +187,7 @@ describe("channelList", () => {
 
     for (const service of ["telegram", "discord"]) {
       const connection = await registry.connect(service);
-      await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+      await registry.giveGrant(connection.connectionKind, connection.id, {
         material: { token: "t" },
         expiresAt: "never",
       });
@@ -228,7 +226,7 @@ describe("channelList", () => {
     const ids: Record<string, string> = {};
     for (const service of ["discord", "feishu"]) {
       const connection = await registry.connect(service);
-      await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+      await registry.giveGrant(connection.connectionKind, connection.id, {
         material: { token: "t" },
         expiresAt: "never",
       });
@@ -259,7 +257,7 @@ describe("channelList", () => {
 
     expect(send.activity).toBeNull();
     const connection = await registry.connect("telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+    await registry.giveGrant(connection.connectionKind, connection.id, {
       material: { token: "t" },
       expiresAt: "never",
     });
@@ -287,7 +285,7 @@ describe("channelList", () => {
 
     const connection = await registry.connect("telegram");
     const grant = { material: { token: "first" }, expiresAt: "never" as const };
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", grant);
+    await registry.giveGrant(connection.connectionKind, connection.id, grant);
     service.epochs[0]!.deliver?.(message({ messageId: "stranger", senderId: "unknown" }));
     service.epochs[0]!.deliver?.(message({ messageId: "empty", text: "  " }));
     service.epochs[0]!.deliver?.(message({ messageId: "first" }));
@@ -296,7 +294,7 @@ describe("channelList", () => {
     expect(heard[0]?.ref).toEqual({ connectionId: connection.id, chatId: "c-1" });
     expect(failing).toHaveBeenCalledTimes(1);
 
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+    await registry.giveGrant(connection.connectionKind, connection.id, {
       ...grant,
       material: { token: "2" },
     });
@@ -318,7 +316,7 @@ describe("channelList", () => {
     inbound.subscribe(handler);
 
     const connection = await registry.connect("telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+    await registry.giveGrant(connection.connectionKind, connection.id, {
       material: { token: "t" },
       expiresAt: "never",
     });
@@ -341,10 +339,10 @@ describe("channelList", () => {
     const grant = { material: { token: "t" }, expiresAt: "never" as const };
 
     const first = await registry.connect("telegram");
-    await registry.giveGrant(first.connectionKind, first.id, "bot", grant);
+    await registry.giveGrant(first.connectionKind, first.id, grant);
     await registry.remove(first.id);
     const second = await registry.connect("telegram");
-    await registry.giveGrant(second.connectionKind, second.id, "bot", grant);
+    await registry.giveGrant(second.connectionKind, second.id, grant);
     service.epochs[1]!.deliver?.(message({ messageId: "after reconnect" }));
 
     await rs.waitFor(() => expect(heard).toEqual(["after reconnect"]));
@@ -368,7 +366,7 @@ describe("channelList", () => {
     });
 
     const connection = await registry.connect("telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+    await registry.giveGrant(connection.connectionKind, connection.id, {
       material: { token: "t" },
       expiresAt: "never",
     });
@@ -401,7 +399,7 @@ describe("channelList", () => {
       });
 
     const connection = await registry.connect("telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+    await registry.giveGrant(connection.connectionKind, connection.id, {
       material: { token: "t" },
       expiresAt: "never",
     });
@@ -426,7 +424,7 @@ describe("channelList", () => {
       });
 
     const connection = await registry.connect("telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+    await registry.giveGrant(connection.connectionKind, connection.id, {
       material: { token: "t" },
       expiresAt: "never",
     });
@@ -451,7 +449,7 @@ describe("channelList", () => {
     });
 
     const connection = await registry.connect("telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+    await registry.giveGrant(connection.connectionKind, connection.id, {
       material: { token: "t" },
       expiresAt: "never",
     });
@@ -482,7 +480,7 @@ describe("channelList", () => {
     });
 
     const connection = await registry.connect("telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+    await registry.giveGrant(connection.connectionKind, connection.id, {
       material: { token: "t" },
       expiresAt: "never",
     });
@@ -526,11 +524,11 @@ describe("joinLaterChannel", () => {
     });
     const grant = { material: { token: "t" }, expiresAt: "never" as const };
 
-    await registry.giveGrant(first.connectionKind, first.id, "bot", grant);
+    await registry.giveGrant(first.connectionKind, first.id, grant);
     expect(joined).toEqual([]);
 
     const second = await registry.connectAnother("telegram");
-    await registry.giveGrant(second.connectionKind, second.id, "bot", grant);
+    await registry.giveGrant(second.connectionKind, second.id, grant);
     expect(joined).toEqual([`later-${second.id}`]);
     service.epochs[1]!.deliver?.(message({ messageId: "to the second bot" }));
 

@@ -51,7 +51,6 @@ import { DeliveryRefused, RecordingStopped } from "./types.js";
 import type {
   Act,
   AuthScheme,
-  AuthState,
   Capability,
   CapabilityStatus,
   Connection,
@@ -59,7 +58,6 @@ import type {
   ConnectionDescriptor,
   ConnectionId,
   Credential,
-  GrantName,
   GrantState,
   LiveMessagingClient,
   MailboxContents,
@@ -209,7 +207,6 @@ export type EndEvents = (
 interface CapabilitySlot {
   readonly cap: Capability;
   readonly kind: CapabilityKind;
-  readonly needs: readonly GrantName[];
   epoch: Epoch | null;
 }
 
@@ -567,12 +564,10 @@ export class ConnectionRegistry {
    *  Refused while the
    *  connection is still disconnecting (a sign-in
    *  then grants nothing and is not refused), and, where the kind holds one
-   *  account, when it reaches another than the connection it fills. A connection
-   *  holds one grant, so the grant's name changes nothing. */
+   *  account, when it reaches another than the connection it fills. */
   async giveGrant(
     connectionKind: string,
     connectionId: ConnectionId | undefined,
-    _grant: GrantName,
     credential: Credential,
     profile?: ProfileRecord,
     opts: GiveGrantOptions = {},
@@ -1044,15 +1039,13 @@ export class ConnectionRegistry {
 
 /**
  * One connection instance. Owns its grant's state machine, the capability
- * slots (grant epochs), and the AuthState surface. Every change to its grant
+ * slots (grant epochs). Every change to its grant
  * is a turn of its group's mailbox: {@link handle} decides with `decide()`,
  * writes the store, then moves to the next state and runs the decision's
  * actions. Work that waits on a platform runs beside the mailbox and posts its
  * result back with the ticket it was started with.
  */
 class ConnectionImpl implements Connection {
-  readonly auth: AuthState;
-
   /** The grant's state and the tickets of the work it waits for. */
   private machine: MachineState = { phase: "unauthorized" };
   /** The credential in use, while the grant is working or renewing. */
@@ -1100,11 +1093,9 @@ class ConnectionImpl implements Connection {
       this.slots.set(cap, {
         cap,
         kind,
-        needs: [descriptor.grant],
         epoch: null,
       });
     }
-    this.auth = new AuthStateImpl(this);
   }
 
   private get store(): ConnectionStore {
@@ -1473,7 +1464,7 @@ class ConnectionImpl implements Connection {
   }
 
   /** The grant's state as the API reads it. */
-  private grantState(): GrantState {
+  grantState(): GrantState {
     if (this.machine.phase === "working" || this.machine.phase === "renewing") return "authorized";
     return this.machine.phase === "broken" ? "degraded" : "unauthorized";
   }
@@ -1489,9 +1480,9 @@ class ConnectionImpl implements Connection {
   }
 
   state(): ConnectionState | null {
-    const states = Object.values(this.grants());
-    if (states.includes("degraded")) return "broken";
-    return states.every((state) => state === "authorized") ? "working" : null;
+    const state = this.grantState();
+    if (state === "degraded") return "broken";
+    return state === "authorized" ? "working" : null;
   }
 
   status(): Record<Capability, CapabilityStatus> {
@@ -1504,8 +1495,7 @@ class ConnectionImpl implements Connection {
   private capStatus(cap: Capability): CapabilityStatus {
     const slot = this.slots.get(cap);
     if (!slot) return { state: "unsupported" };
-    const missing = this.grantState() === "authorized" ? [] : [...slot.needs];
-    if (missing.length > 0) return { state: "needs-auth", missingGrants: missing };
+    if (!this.unlocked()) return { state: "needs-auth" };
     if (cap === "chat" && slot.epoch) {
       const degradation = (slot.epoch.instance as AnyMessagingClient).status?.degradation?.();
       if (degradation) return { state: "unlocked", degradation };
@@ -1825,12 +1815,6 @@ class ConnectionImpl implements Connection {
     };
   }
 
-  grants(): Record<GrantName, GrantState> {
-    const out: Record<GrantName, GrantState> = {};
-    out[this.descriptor.grant] = this.grantState();
-    return out;
-  }
-
   /** Faults a running client reports or ends with. */
   private handleFault(slot: CapabilitySlot, err: ReceiveFault, source: Epoch): void {
     if (err instanceof Disconnected) {
@@ -1890,14 +1874,6 @@ class ConnectionImpl implements Connection {
         error: errMsg(err),
       });
     }
-  }
-}
-
-/** AuthState is a thin façade over the owning ConnectionImpl. */
-class AuthStateImpl implements AuthState {
-  constructor(private readonly conn: ConnectionImpl) {}
-  grants(): Record<GrantName, GrantState> {
-    return this.conn.grants();
   }
 }
 

@@ -254,7 +254,6 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
     now.registry.giveGrant(
       kind,
       undefined,
-      "user",
       { material: { accessToken: "gho_1" }, expiresAt: "never" },
       { subject: `id-${login}`, login },
       { newConnection: true },

@@ -50,7 +50,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       const registryA = new ConnectionRegistry({ repository: ledgerA });
       registryA.register(desc, { messaging });
       const connA = await registryA.connect("fake-telegram", "my-telegram");
-      await registryA.giveGrant(connA.connectionKind, connA.id, "bot", validCredential());
+      await registryA.giveGrant(connA.connectionKind, connA.id, validCredential());
       expect(connA.isUnlocked("chat")).toBe(true);
       const connAId = connA.id;
 
@@ -96,7 +96,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
         material: { token: "expired-token" },
         expiresAt: new Date(Date.now() - 10_000), // 10 seconds ago
       };
-      await registryA.giveGrant(connA.connectionKind, connA.id, "user", expiredCred);
+      await registryA.giveGrant(connA.connectionKind, connA.id, expiredCred);
       const connAId = connA.id;
 
       // Registry B: load keeps the expired credential and calls no renewer.
@@ -119,7 +119,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
 
       await registryB.renewExpiring(60_000);
       expect(scheme2.renewsRemaining).toBe(0);
-      expect(connB.auth.grants()["user"]).toBe("authorized");
+      expect(connB.grantState()).toBe("authorized");
       // The actor load built on the expired credential is replaced.
       expect(af2.instances).toHaveLength(2);
       expect(af2.instances[0].state.stopCount).toBe(1);
@@ -142,7 +142,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       };
       const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
       registry.register(descriptor);
-      const connection = await registry.giveGrant(descriptor.connectionKind, undefined, "user", {
+      const connection = await registry.giveGrant(descriptor.connectionKind, undefined, {
         material: { token: "t" },
         expiresAt: new Date(0),
         scopes: ["read"],
@@ -173,7 +173,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
         material: { token: "expired-again" },
         expiresAt: new Date(Date.now() - 1_000),
       };
-      await registryA.giveGrant(connA.connectionKind, connA.id, "user", expiredCred);
+      await registryA.giveGrant(connA.connectionKind, connA.id, expiredCred);
       const connAId = connA.id;
 
       // Registry B: load keeps it; the pass's renewal is refused.
@@ -184,11 +184,11 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       await registryB.load();
 
       const connB = registryB.get(connAId);
-      expect(connB.auth.grants()["user"]).toBe("authorized");
+      expect(connB.grantState()).toBe("authorized");
       await registryB.renewExpiring(60_000);
       expect(connB.act).toBeNull();
-      expect(connB.status().act).toEqual({ state: "needs-auth", missingGrants: ["user"] });
-      expect(connB.auth.grants()["user"]).toBe("degraded");
+      expect(connB.status().act).toEqual({ state: "needs-auth" });
+      expect(connB.grantState()).toBe("degraded");
     } finally {
       close();
     }
@@ -219,7 +219,7 @@ describe("Scenario 13 — a capability's own state", () => {
       const registry = new ConnectionRegistry({ repository: ledger });
       registry.register(descriptor, { messaging });
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, validCredential());
       const granted = await ledger.grantOf(conn.id);
 
       await settled(kits[0]!.privateState.save({ session: "moved-on" }));
@@ -240,7 +240,7 @@ describe("Scenario 13 — a capability's own state", () => {
       const registryA = new ConnectionRegistry({ repository: ledger });
       registryA.register(first.descriptor, first);
       const conn = await registryA.connect("fake-telegram");
-      await registryA.giveGrant(conn.connectionKind, conn.id, "bot", first.validCredential());
+      await registryA.giveGrant(conn.connectionKind, conn.id, first.validCredential());
       await settled(first.kits[0]!.privateState.save({ session: "moved-on" }));
       await registryA.stopAll();
 
@@ -271,7 +271,7 @@ describe("Scenario 13 — a capability's own state", () => {
         }),
       });
       const conn = await registry.connect(descriptor.connectionKind);
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+      await registry.giveGrant(conn.connectionKind, conn.id, {
         material: { token: "expiring" },
         expiresAt: new Date(Date.now() + 1_000),
       });
@@ -293,11 +293,11 @@ describe("Scenario 13 — a capability's own state", () => {
       const registry = new ConnectionRegistry({ repository: ledger });
       registry.register(descriptor, { messaging });
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, validCredential());
       const [old] = kits;
       await settled(old!.privateState.save({ session: "old" }));
 
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
+      await registry.giveGrant(conn.connectionKind, conn.id, {
         material: { token: "paired-again" },
         expiresAt: "never",
       });
@@ -323,7 +323,7 @@ describe("Scenario 13 — a capability's own state", () => {
       const registry = new ConnectionRegistry({ repository: ledger });
       registry.register(descriptor, { messaging });
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, validCredential());
       await settled(kits[0]!.privateState.save({ session: "moved-on" }));
 
       await registry.remove(conn.id);
@@ -350,7 +350,7 @@ describe("remove(id) — teardown and cascade", () => {
       });
       registry.register(descriptor, { messaging });
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, validCredential());
 
       expect(talkerFactory.instances).toHaveLength(1);
       const talker = talkerFactory.instances[0];
@@ -379,7 +379,7 @@ describe("stopAll() awaits each transport drain", () => {
       const registry = new ConnectionRegistry({ repository: ledger });
       registry.register(descriptor, { messaging });
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, validCredential());
       const talker = talkerFactory.instances[0];
       expect(talker.state.stopCount).toBe(0);
 
@@ -387,7 +387,7 @@ describe("stopAll() awaits each transport drain", () => {
 
       expect(talker.state.stopCount).toBe(1);
       // Grant state untouched — the next boot's load() rehydrates and rebuilds.
-      expect(conn.auth.grants().bot).toBe("authorized");
+      expect(conn.grantState()).toBe("authorized");
       // Connection is NOT removed.
       expect(registry.all()).toHaveLength(1);
     } finally {
@@ -404,7 +404,7 @@ describe("stopAll() awaits each transport drain", () => {
       const registry = new ConnectionRegistry({ repository: ledger });
       registry.register(fixture.descriptor, fixture);
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fixture.validCredential());
       const talker = fixture.talkerFactory.instances[0];
 
       const done = registry.stopAll();
@@ -441,7 +441,7 @@ describe("copies of a credential follow grant state", () => {
       // No copies before any grant is authorized.
       expect(copies.syncs).toHaveLength(0);
 
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential(), {
+      await registry.giveGrant(conn.connectionKind, conn.id, userCredential(), {
         login: "octocat",
       });
 
@@ -468,7 +468,7 @@ describe("copies of a credential follow grant state", () => {
       registry.register(descriptor);
       copying(registry, copies);
       const conn = await registry.connect("fake-oauth-provider");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential(), {
+      await registry.giveGrant(conn.connectionKind, conn.id, userCredential(), {
         login: "octocat",
       });
 
@@ -494,7 +494,7 @@ describe("copies of a credential follow grant state", () => {
       });
       registryA.register(descriptor);
       const conn = await registryA.connect("fake-oauth-provider");
-      await registryA.giveGrant(conn.connectionKind, conn.id, "user", {
+      await registryA.giveGrant(conn.connectionKind, conn.id, {
         material: { accessToken: "stale" },
         expiresAt: new Date(Date.now() - 60_000),
       });
@@ -513,7 +513,7 @@ describe("copies of a credential follow grant state", () => {
       expect(copies2.syncs).toHaveLength(1);
       await registryB.renewExpiring(60_000);
 
-      expect(registryB.find("fake-oauth-provider")[0].auth.grants().user).toBe("degraded");
+      expect(registryB.find("fake-oauth-provider")[0].grantState()).toBe("degraded");
       expect(copies2.clears).toBe(1);
     } finally {
       close();
@@ -529,7 +529,7 @@ describe("copies of a credential follow grant state", () => {
       });
       registryA.register(descriptor);
       const conn = await registryA.connect("fake-oauth-provider");
-      await registryA.giveGrant(conn.connectionKind, conn.id, "user", userCredential(), {
+      await registryA.giveGrant(conn.connectionKind, conn.id, userCredential(), {
         login: "octocat",
       });
 
@@ -569,10 +569,10 @@ describe("copies of a credential follow grant state", () => {
       const conn = await registry.connect("fake-oauth-provider");
 
       // The disk error does not propagate; the grant still lands authorized.
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
-      expect(conn.auth.grants().user).toBe("authorized");
+      await registry.giveGrant(conn.connectionKind, conn.id, userCredential());
+      expect(conn.grantState()).toBe("authorized");
       // The ledger is authoritative; the next transition re-syncs.
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+      await registry.giveGrant(conn.connectionKind, conn.id, {
         material: { accessToken: "rotated" },
         expiresAt: "never",
       });
@@ -601,7 +601,7 @@ describe("disconnect takes back access at the platform", () => {
       }),
     });
     const conn = await registry.connect("fake-oauth-provider");
-    await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential(), {
+    await registry.giveGrant(conn.connectionKind, conn.id, userCredential(), {
       login: "octocat",
     });
     return { registry, conn, taken, close };
@@ -680,7 +680,7 @@ describe("disconnect takes back access at the platform", () => {
       );
       copying(registryA, copies);
       const conn = await registryA.connect("fake-oauth-provider");
-      await registryA.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+      await registryA.giveGrant(conn.connectionKind, conn.id, userCredential());
       expect(conn.isUnlocked("chat")).toBe(true);
       const ending = registryA.disconnect(conn.id);
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -724,11 +724,11 @@ describe("disconnect takes back access at the platform", () => {
       await registryB.getRepository().settled();
       expect(builds).toBe(0);
       const restored = registryB.get(conn.id);
-      expect(restored?.auth.grants().user).toBe("unauthorized");
+      expect(restored?.grantState()).toBe("unauthorized");
       expect(restored?.isUnlocked("chat")).toBe(false);
       expect(copiesB.syncs).toEqual([]);
       await expect(
-        registryB.giveGrant(conn.connectionKind, conn.id, "user", userCredential()),
+        registryB.giveGrant(conn.connectionKind, conn.id, userCredential()),
       ).rejects.toThrow("is being disconnected");
 
       const second = registryB.disconnect(conn.id);
@@ -850,7 +850,7 @@ describe("disconnect takes back access at the platform", () => {
     copying(registry, copies);
     try {
       const conn = await registry.connect("fake-oauth-provider");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, userCredential());
       talker?.state.fault?.(new CredentialRejected());
       await renewalStarted;
       const syncsBefore = copies.syncs.length;
@@ -894,7 +894,7 @@ describe("disconnect takes back access at the platform", () => {
     );
     try {
       const conn = await registry.connect("fake-oauth-provider");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, userCredential());
       expect(conn.isUnlocked("chat")).toBe(true);
 
       await registry.disconnect(conn.id);
@@ -930,7 +930,7 @@ describe("disconnect takes back access at the platform", () => {
     );
     try {
       const conn = await registry.connect("fake-oauth-provider");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, userCredential());
       expect(builds).toBe(1);
       const remove = ledger.remove.bind(ledger);
       ledger.remove = () => {
@@ -942,7 +942,7 @@ describe("disconnect takes back access at the platform", () => {
       // The platform no longer honours the credential, so nothing uses it.
       expect(builds).toBe(1);
       expect(conn.isUnlocked("chat")).toBe(false);
-      expect(conn.auth.grants().user).not.toBe("authorized");
+      expect(conn.grantState()).not.toBe("authorized");
       // The guardian can disconnect again.
       ledger.remove = remove;
       await registry.disconnect(conn.id);
@@ -988,7 +988,7 @@ describe("disconnect takes back access at the platform", () => {
       },
     );
     const conn = await registry.connect("fake-oauth-provider");
-    await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+    await registry.giveGrant(conn.connectionKind, conn.id, userCredential());
     return { registry, conn, close };
   }
 
@@ -1019,7 +1019,7 @@ describe("disconnect takes back access at the platform", () => {
     try {
       // A new credential rebuilds the transport; the old one drains alone.
       const { userCredential } = makeCopiedGrant();
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+      await registry.giveGrant(conn.connectionKind, conn.id, {
         ...userCredential(),
         material: { accessToken: "renewed-user-token" },
       });
@@ -1091,7 +1091,7 @@ describe("disconnect takes back access at the platform", () => {
       },
     );
     const conn = await registry.connect("fake-oauth-provider");
-    await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+    await registry.giveGrant(conn.connectionKind, conn.id, userCredential());
     rs.useFakeTimers();
     try {
       let outcome: unknown;

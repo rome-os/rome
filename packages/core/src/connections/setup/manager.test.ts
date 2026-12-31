@@ -67,7 +67,6 @@ function fakeRegistry(
   const origins: Array<ConnectOrigin | undefined> = [];
   const imports: Array<{
     id: string;
-    grant: string;
     credential: Credential;
     profile?: ProfileRecord;
   }> = [];
@@ -79,7 +78,6 @@ function fakeRegistry(
   });
   const descriptor = {
     connectionKind: "discord",
-    grant: "bot",
     auth: {
       renew: guardianOnly,
       ...(setup ? { setup } : {}),
@@ -106,7 +104,7 @@ function fakeRegistry(
       turns = turn.catch(() => {});
       return turn;
     },
-    giveGrant: (service, connectionId, grant, credential, profile, opts) =>
+    giveGrant: (service, connectionId, credential, profile, opts) =>
       registry.inGroup(service, async () => {
         // The grant's turn reads `wanted` first, as the real one does.
         if (opts?.wanted && !(await opts.wanted())) throw new GrantNotWanted();
@@ -119,7 +117,7 @@ function fakeRegistry(
         if (!conn) conn = mint(service);
         // The atomic write: record the credential, then run the joined write
         // exactly as the real `grant` does inside its transaction.
-        imports.push({ id: conn.id, grant, credential, profile });
+        imports.push({ id: conn.id, credential, profile });
         origins.push(opts?.origin?.());
         opts?.inTx?.(FAKE_TX, "c1");
         return conn;
@@ -154,10 +152,10 @@ describe("SetupManager", () => {
   it("starts a setup and exposes its initial awaiting-input state", async () => {
     const { registry } = fakeRegistry(discordSetup);
     const mgr = new SetupManager({ registry });
-    const started = await mgr.start(PLACEHOLDER, "bot");
+    const started = await mgr.start(PLACEHOLDER);
     expect(started.reattached).toBe(false);
     expect(started.state.status).toBe("awaiting-input");
-    expect(mgr.activeFor("discord", "bot")).toBe(started.cid);
+    expect(mgr.activeFor("discord")).toBe(started.cid);
     expect(mgr.state(started.cid)?.status).toBe("awaiting-input");
   });
 
@@ -170,17 +168,17 @@ describe("SetupManager", () => {
       }),
     );
     const mgr = new SetupManager({ registry });
-    await mgr.start(PLACEHOLDER, "bot", { startedBy: "acct-member" });
+    await mgr.start(PLACEHOLDER, { startedBy: "acct-member" });
     expect(seen).toBe("acct-member");
   });
 
   it("starts afresh for a different person, and re-attaches the same person", async () => {
     const { registry } = fakeRegistry(discordSetup);
     const mgr = new SetupManager({ registry });
-    const first = await mgr.start(PLACEHOLDER, "bot", { startedBy: "acct-a" });
-    const again = await mgr.start(PLACEHOLDER, "bot", { startedBy: "acct-a" });
+    const first = await mgr.start(PLACEHOLDER, { startedBy: "acct-a" });
+    const again = await mgr.start(PLACEHOLDER, { startedBy: "acct-a" });
     expect(again).toMatchObject({ cid: first.cid, reattached: true });
-    const other = await mgr.start(PLACEHOLDER, "bot", { startedBy: "acct-b" });
+    const other = await mgr.start(PLACEHOLDER, { startedBy: "acct-b" });
     expect(other.reattached).toBe(false);
     expect(other.cid).not.toBe(first.cid);
     expect(mgr.state(first.cid)?.status).toBe("cancelled");
@@ -189,8 +187,8 @@ describe("SetupManager", () => {
   it("re-attaches a duplicate start to the live setup (same cid)", async () => {
     const { registry } = fakeRegistry(discordSetup);
     const mgr = new SetupManager({ registry });
-    const first = await mgr.start(PLACEHOLDER, "bot");
-    const second = await mgr.start(PLACEHOLDER, "bot");
+    const first = await mgr.start(PLACEHOLDER);
+    const second = await mgr.start(PLACEHOLDER);
     expect(second.reattached).toBe(true);
     expect(second.cid).toBe(first.cid);
   });
@@ -198,25 +196,24 @@ describe("SetupManager", () => {
   it("force-starts a fresh setup, cancelling the prior one", async () => {
     const { registry } = fakeRegistry(discordSetup);
     const mgr = new SetupManager({ registry });
-    const first = await mgr.start(PLACEHOLDER, "bot");
-    const forced = await mgr.start(PLACEHOLDER, "bot", { force: true });
+    const first = await mgr.start(PLACEHOLDER);
+    const forced = await mgr.start(PLACEHOLDER, { force: true });
     expect(forced.cid).not.toBe(first.cid);
     expect(mgr.state(first.cid)).toEqual({ status: "cancelled" });
-    expect(mgr.activeFor("discord", "bot")).toBe(forced.cid);
+    expect(mgr.activeFor("discord")).toBe(forced.cid);
   });
 
   it("placeholder flow: mints the connection and imports, joining nothing for a bot", async () => {
     const { registry, imports, connect } = fakeRegistry(discordSetup);
     const { participant, joined } = recordingParticipant();
     const mgr = new SetupManager({ registry, participant });
-    const started = await mgr.start(PLACEHOLDER, "bot");
+    const started = await mgr.start(PLACEHOLDER);
     const outcome = await mgr.provideInput(started.cid, { token: "abc" })!;
     expect(outcome.state.status).toBe("done");
     expect(connect).toHaveBeenCalledTimes(1);
     expect(imports).toEqual([
       {
         id: "conn-discord",
-        grant: "bot",
         credential: { material: { token: "abc" }, expiresAt: "never" },
         profile: { botUsername: "rome" },
       },
@@ -228,7 +225,7 @@ describe("SetupManager", () => {
     const { registry, imports } = fakeRegistry(ownAccountSetup, [], "person");
     const { participant, joined, wrote } = recordingParticipant();
     const mgr = new SetupManager({ registry, participant });
-    const started = await mgr.start(PLACEHOLDER, "bot");
+    const started = await mgr.start(PLACEHOLDER);
     const outcome = await mgr.provideInput(started.cid, { token: "abc" })!;
     expect(outcome.state.status).toBe("done");
     expect(imports).toHaveLength(1);
@@ -243,8 +240,8 @@ describe("SetupManager", () => {
       mkConn("conn-B"),
     ]);
     const mgr = new SetupManager({ registry });
-    const started = await mgr.start({ connectionKind: "discord", connectionId: "conn-B" }, "bot");
-    expect(mgr.activeFor("conn-B", "bot")).toBe(started.cid);
+    const started = await mgr.start({ connectionKind: "discord", connectionId: "conn-B" });
+    expect(mgr.activeFor("conn-B")).toBe(started.cid);
     await mgr.provideInput(started.cid, { token: "abc" })!;
     expect(connect).not.toHaveBeenCalled();
     expect(imports.map((i) => i.id)).toEqual(["conn-B"]);
@@ -253,7 +250,7 @@ describe("SetupManager", () => {
   it("fails the setup when the addressed connection has vanished (no resurrection)", async () => {
     const { registry, imports, vanish, connect } = fakeRegistry(discordSetup, [mkConn("gone")]);
     const mgr = new SetupManager({ registry });
-    const started = await mgr.start({ connectionKind: "discord", connectionId: "gone" }, "bot");
+    const started = await mgr.start({ connectionKind: "discord", connectionId: "gone" });
     vanish("gone");
     const outcome = await mgr.provideInput(started.cid, { token: "abc" })!;
     expect(outcome.state.status).toBe("failed");
@@ -264,12 +261,18 @@ describe("SetupManager", () => {
   it("gives each setup's grant where that setup started, whichever started last", async () => {
     const { registry, origins } = fakeRegistry(discordSetup, [mkConn("conn-A"), mkConn("conn-B")]);
     const mgr = new SetupManager({ registry });
-    const a = await mgr.start({ connectionKind: "discord", connectionId: "conn-A" }, "bot", {
-      origin: { owner: "guardian", chatId: "chat-a" },
-    });
-    await mgr.start({ connectionKind: "discord", connectionId: "conn-B" }, "bot", {
-      origin: { owner: "guardian", chatId: "chat-b" },
-    });
+    const a = await mgr.start(
+      { connectionKind: "discord", connectionId: "conn-A" },
+      {
+        origin: { owner: "guardian", chatId: "chat-a" },
+      },
+    );
+    await mgr.start(
+      { connectionKind: "discord", connectionId: "conn-B" },
+      {
+        origin: { owner: "guardian", chatId: "chat-b" },
+      },
+    );
     await mgr.provideInput(a.cid, { token: "abc" });
     expect(origins).toEqual([{ owner: "guardian", chatId: "chat-a" }]);
   });
@@ -277,7 +280,7 @@ describe("SetupManager", () => {
   it("grants when the cancel is posted after the setup's grant", async () => {
     const { registry, imports } = fakeRegistry(discordSetup);
     const mgr = new SetupManager({ registry });
-    const started = await mgr.start(PLACEHOLDER, "bot");
+    const started = await mgr.start(PLACEHOLDER);
     // A turn before the grant holds the mailbox until the cancel is posted.
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -317,7 +320,7 @@ describe("SetupManager", () => {
       }),
     );
     const mgr = new SetupManager({ registry });
-    const started = await mgr.start(PLACEHOLDER, "bot");
+    const started = await mgr.start(PLACEHOLDER);
     const first = mgr.provideInput(started.cid, { value: "manual" })!;
     const repeat = mgr.provideInput(started.cid, { value: "manual" })!;
     expect((await first).accepted).toBe(true);
@@ -339,7 +342,7 @@ describe("SetupManager", () => {
       }),
     );
     const mgr = new SetupManager({ registry });
-    const started = await mgr.start(PLACEHOLDER, "bot");
+    const started = await mgr.start(PLACEHOLDER);
     const shown = started.state;
     if (shown.status !== "awaiting-input") throw new Error("expected a form");
     // A second tab answers the first form; the first tab's answer to that
@@ -355,12 +358,12 @@ describe("SetupManager", () => {
     const { registry, disconnecting } = fakeRegistry(discordSetup, [mkConn("conn-A")]);
     const mgr = new SetupManager({ registry });
     const target = { connectionKind: "discord", connectionId: "conn-A" };
-    const started = await mgr.start(target, "bot");
+    const started = await mgr.start(target);
     disconnecting.add("conn-A");
     mgr.endSetupsOf("conn-A");
     expect(mgr.state(started.cid)).toEqual({ status: "cancelled" });
-    expect(mgr.activeFor("conn-A", "bot")).toBeNull();
-    await expect(mgr.start(target, "bot")).rejects.toBeInstanceOf(SetupRefusedError);
+    expect(mgr.activeFor("conn-A")).toBeNull();
+    await expect(mgr.start(target)).rejects.toBeInstanceOf(SetupRefusedError);
   });
 
   it("sends a return leg back to the page of the start before it", async () => {
@@ -371,8 +374,8 @@ describe("SetupManager", () => {
       }),
     );
     const mgr = new SetupManager({ registry });
-    await mgr.start(PLACEHOLDER, "bot", { returnOrigin: "https://old.example" });
-    const reattached = mgr.start(PLACEHOLDER, "bot", { returnOrigin: "https://new.example" });
+    await mgr.start(PLACEHOLDER, { returnOrigin: "https://old.example" });
+    const reattached = mgr.start(PLACEHOLDER, { returnOrigin: "https://new.example" });
     const resumed = mgr.provideReturnByState("s1", { state: "s1" })!;
     await reattached;
     expect(await resumed.outcome).toMatchObject({
@@ -384,10 +387,10 @@ describe("SetupManager", () => {
   it("begins fresh after an explicit cancel", async () => {
     const { registry } = fakeRegistry(discordSetup);
     const mgr = new SetupManager({ registry });
-    const first = await mgr.start(PLACEHOLDER, "bot");
+    const first = await mgr.start(PLACEHOLDER);
     await mgr.cancel(first.cid);
-    expect(mgr.activeFor("discord", "bot")).toBeNull();
-    const second = await mgr.start(PLACEHOLDER, "bot");
+    expect(mgr.activeFor("discord")).toBeNull();
+    const second = await mgr.start(PLACEHOLDER);
     expect(second.cid).not.toBe(first.cid);
     expect(second.reattached).toBe(false);
   });
@@ -395,15 +398,15 @@ describe("SetupManager", () => {
   it("serializes concurrent forced starts so exactly one setup stays active", async () => {
     const { registry } = fakeRegistry(discordSetup);
     const mgr = new SetupManager({ registry });
-    const first = await mgr.start(PLACEHOLDER, "bot");
+    const first = await mgr.start(PLACEHOLDER);
 
     // Two forced starts fired concurrently must not both survive.
     const [a, b] = await Promise.all([
-      mgr.start(PLACEHOLDER, "bot", { force: true }),
-      mgr.start(PLACEHOLDER, "bot", { force: true }),
+      mgr.start(PLACEHOLDER, { force: true }),
+      mgr.start(PLACEHOLDER, { force: true }),
     ]);
 
-    const active = mgr.activeFor("discord", "bot");
+    const active = mgr.activeFor("discord");
     expect(active).toBeTruthy();
     // The active one is one of the two; every other session is terminal.
     const cids = [first.cid, a.cid, b.cid];
@@ -440,9 +443,9 @@ describe("SetupManager", () => {
     const { setup, open } = slowRedirectSetup();
     const { registry } = fakeRegistry(setup);
     const mgr = new SetupManager({ registry });
-    const started = mgr.start(PLACEHOLDER, "bot");
-    await rs.waitFor(() => expect(mgr.activeFor("discord", "bot")).toBeTruthy());
-    const cid = mgr.activeFor("discord", "bot")!;
+    const started = mgr.start(PLACEHOLDER);
+    await rs.waitFor(() => expect(mgr.activeFor("discord")).toBeTruthy());
+    const cid = mgr.activeFor("discord")!;
     const cancelled = mgr.cancel(cid)!;
     await open(0);
     await started;
@@ -454,8 +457,8 @@ describe("SetupManager", () => {
     const { setup, open } = slowRedirectSetup();
     const { registry } = fakeRegistry(setup);
     const mgr = new SetupManager({ registry });
-    const a = mgr.start(PLACEHOLDER, "bot");
-    const b = mgr.start(PLACEHOLDER, "bot");
+    const a = mgr.start(PLACEHOLDER);
+    const b = mgr.start(PLACEHOLDER);
     await open(0);
     const [first, second] = await Promise.all([a, b]);
     expect(second.cid).toBe(first.cid);
@@ -470,11 +473,11 @@ describe("SetupManager", () => {
     const { setup, open } = slowRedirectSetup();
     const { registry } = fakeRegistry(setup);
     const mgr = new SetupManager({ registry });
-    void mgr.start(PLACEHOLDER, "bot");
-    await rs.waitFor(() => expect(mgr.activeFor("discord", "bot")).toBeTruthy());
-    const first = mgr.activeFor("discord", "bot")!;
+    void mgr.start(PLACEHOLDER);
+    await rs.waitFor(() => expect(mgr.activeFor("discord")).toBeTruthy());
+    const first = mgr.activeFor("discord")!;
     expect(await mgr.cancel(first)).toEqual({ status: "cancelled" });
-    const again = mgr.start(PLACEHOLDER, "bot");
+    const again = mgr.start(PLACEHOLDER);
     await open(1);
     const second = await again;
     expect(second.reattached).toBe(false);
@@ -482,7 +485,7 @@ describe("SetupManager", () => {
     // The cancelled setup's link arrives late and changes nothing.
     await open(0);
     expect(mgr.state(first)).toEqual({ status: "cancelled" });
-    expect(mgr.activeFor("discord", "bot")).toBe(second.cid);
+    expect(mgr.activeFor("discord")).toBe(second.cid);
   });
 
   it("answers a repeat return posted after a cancel with the cancel", async () => {
@@ -494,7 +497,7 @@ describe("SetupManager", () => {
       }),
     );
     const mgr = new SetupManager({ registry });
-    const started = await mgr.start(PLACEHOLDER, "bot");
+    const started = await mgr.start(PLACEHOLDER);
     expect(await mgr.provideReturnByState("s1", { state: "s1" })!.outcome).toMatchObject({
       accepted: true,
     });
@@ -517,7 +520,7 @@ describe("SetupManager", () => {
   it("answers a start that joins a setup while it grants with how the grant ended", async () => {
     const { registry } = fakeRegistry(discordSetup);
     const mgr = new SetupManager({ registry });
-    const started = await mgr.start(PLACEHOLDER, "bot");
+    const started = await mgr.start(PLACEHOLDER);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -527,7 +530,7 @@ describe("SetupManager", () => {
     const giveGrant = registry.giveGrant;
     registry.giveGrant = (...args) => {
       void registry.inGroup("discord", () => gate);
-      joined = mgr.start(PLACEHOLDER, "bot");
+      joined = mgr.start(PLACEHOLDER);
       return giveGrant(...args);
     };
     void mgr.provideInput(started.cid, { token: "abc" });
@@ -552,7 +555,7 @@ describe("SetupManager", () => {
       }),
     );
     const mgr = new SetupManager({ registry });
-    const started = await mgr.start(PLACEHOLDER, "bot");
+    const started = await mgr.start(PLACEHOLDER);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -562,7 +565,7 @@ describe("SetupManager", () => {
     const giveGrant = registry.giveGrant;
     registry.giveGrant = (...args) => {
       void registry.inGroup("discord", () => gate);
-      joined = mgr.start(PLACEHOLDER, "bot");
+      joined = mgr.start(PLACEHOLDER);
       return giveGrant(...args);
     };
     void mgr.provideInput(started.cid, { token: "abc" });
@@ -597,8 +600,8 @@ describe("SetupManager", () => {
     };
     const { registry, imports } = fakeRegistry(setup, [mkConn("conn-A")]);
     const mgr = new SetupManager({ registry });
-    const pairing = await mgr.start(PLACEHOLDER, "bot");
-    const fixing = await mgr.start({ connectionKind: "discord", connectionId: "conn-A" }, "bot");
+    const pairing = await mgr.start(PLACEHOLDER);
+    const fixing = await mgr.start({ connectionKind: "discord", connectionId: "conn-A" });
     expect(pairing.state.status).toBe("presenting");
     expect(fixing.state.status).toBe("awaiting-input");
 
@@ -609,7 +612,7 @@ describe("SetupManager", () => {
     expect(stepSignal?.aborted).toBe(true);
     await rs.waitFor(() => expect(cleanedUp).toEqual({ pairing: true, fixing: true }));
     expect(imports).toEqual([]);
-    await expect(mgr.start(PLACEHOLDER, "bot")).rejects.toBeInstanceOf(SetupRefusedError);
+    await expect(mgr.start(PLACEHOLDER)).rejects.toBeInstanceOf(SetupRefusedError);
   });
 
   it("refuses a start whose admission was still running when shutdown began", async () => {
@@ -623,14 +626,14 @@ describe("SetupManager", () => {
       return { admitted: true } as const;
     });
     const mgr = new SetupManager({ registry: { ...registry, admitSetup: admitting } });
-    const starting = mgr.start(PLACEHOLDER, "bot");
+    const starting = mgr.start(PLACEHOLDER);
     await rs.waitFor(() => expect(admitting).toHaveBeenCalled());
 
     await mgr.stop();
     admit();
 
     await expect(starting).rejects.toBeInstanceOf(SetupRefusedError);
-    expect(mgr.activeFor("discord", "bot")).toBeNull();
+    expect(mgr.activeFor("discord")).toBeNull();
   });
 
   it("waits at shutdown for a replaced setup whose grant is still landing", async () => {
@@ -645,7 +648,7 @@ describe("SetupManager", () => {
     const mgr = new SetupManager({
       registry: {
         ...registry,
-        giveGrant: async (_kind, _id, _grant, _credential, _profile, opts) => {
+        giveGrant: async (_kind, _id, _credential, _profile, opts) => {
           const wanted = await registry.inGroup("discord", async () => opts?.wanted?.() ?? true);
           if (!wanted) throw new GrantNotWanted();
           granting = true;
@@ -654,10 +657,10 @@ describe("SetupManager", () => {
         },
       },
     });
-    const first = await mgr.start(PLACEHOLDER, "bot");
+    const first = await mgr.start(PLACEHOLDER);
     void mgr.provideInput(first.cid, { token: "abc" });
     await rs.waitFor(() => expect(granting).toBe(true));
-    await mgr.start(PLACEHOLDER, "bot", { force: true });
+    await mgr.start(PLACEHOLDER, { force: true });
 
     let stopped = false;
     const stopping = mgr.stop().then(() => {
@@ -685,7 +688,7 @@ describe("SetupManager", () => {
       },
     });
     await mgr.stop();
-    await expect(mgr.start(PLACEHOLDER, "bot")).rejects.toBeInstanceOf(SetupRefusedError);
+    await expect(mgr.start(PLACEHOLDER)).rejects.toBeInstanceOf(SetupRefusedError);
     expect(entering).not.toHaveBeenCalled();
     expect(admitting).not.toHaveBeenCalled();
   });
@@ -693,7 +696,7 @@ describe("SetupManager", () => {
   it("throws NoSetupError when the grant declares no setup", async () => {
     const { registry } = fakeRegistry(undefined);
     const mgr = new SetupManager({ registry });
-    await expect(mgr.start(PLACEHOLDER, "bot")).rejects.toBeInstanceOf(NoSetupError);
+    await expect(mgr.start(PLACEHOLDER)).rejects.toBeInstanceOf(NoSetupError);
   });
 });
 
@@ -737,12 +740,12 @@ describe("SetupManager over the registry's mailbox", () => {
     );
     registry.getDescriptor(kind)!.romesOwnAccount = true;
     try {
-      const first = await mgr.start({ connectionKind: kind }, "bot");
+      const first = await mgr.start({ connectionKind: kind });
       await mgr.provideInput(first.cid, { token: "abc" });
       const [connection] = registry.find(kind);
       const disconnected = registry.disconnect(connection!.id);
       await rs.waitFor(() => expect(connection!.state()).toBeNull());
-      expect(await startConnectionSetup(deps, { idOrKind: kind, grant: "bot" })).toMatchObject({
+      expect(await startConnectionSetup(deps, { idOrKind: kind })).toMatchObject({
         status: "refused",
         code: 409,
         error: expect.stringMatching(
@@ -761,18 +764,18 @@ describe("SetupManager over the registry's mailbox", () => {
     registry.getDescriptor(kind)!.romesOwnAccount = true;
     try {
       // Two people connect the kind while it holds none.
-      const one = await mgr.start({ connectionKind: kind }, "bot", { startedBy: "a" });
-      const other = await mgr.start({ connectionKind: kind }, "bot", { startedBy: "b" });
+      const one = await mgr.start({ connectionKind: kind }, { startedBy: "a" });
+      const other = await mgr.start({ connectionKind: kind }, { startedBy: "b" });
       expect(mgr.state(one.cid)).toEqual({ status: "cancelled" });
       await mgr.provideInput(other.cid, { token: "abc" });
       const [connection] = registry.find(kind);
 
       // A start by kind is a new connection, not a fix of the one held.
-      await expect(mgr.start({ connectionKind: kind }, "bot")).rejects.toThrow(
+      await expect(mgr.start({ connectionKind: kind })).rejects.toThrow(
         /already has a .* connection\. Fix it, or disconnect it first\./,
       );
       // Fixing it names it.
-      const fix = await mgr.start({ connectionKind: kind, connectionId: connection!.id }, "bot");
+      const fix = await mgr.start({ connectionKind: kind, connectionId: connection!.id });
       await mgr.provideInput(fix.cid, { token: "def" });
       expect(registry.find(kind)).toHaveLength(1);
     } finally {
@@ -784,14 +787,13 @@ describe("SetupManager over the registry's mailbox", () => {
     const { db, registry, mgr, kind } = pasteRegistry();
     try {
       const fix = registry.getDescriptor(kind)!;
-      const first = await mgr.start({ connectionKind: kind }, "bot", { startedBy: "a" });
+      const first = await mgr.start({ connectionKind: kind }, { startedBy: "a" });
       // Another way in, such as a second Rome window keyed apart, while the
       // kind still holds none: only the grant can tell.
       fix.romesOwnAccount = true;
       await registry.giveGrant(
         kind,
         undefined,
-        "bot",
         {
           material: { token: "first" },
           expiresAt: "never",
@@ -815,14 +817,15 @@ describe("SetupManager over the registry's mailbox", () => {
   it("refuses a reconnect when the account cannot be read, and starts nothing", async () => {
     const { db, registry, mgr, deps, kind } = pasteRegistry();
     try {
-      const first = await mgr.start({ connectionKind: kind }, "bot");
+      const first = await mgr.start({ connectionKind: kind });
       await mgr.provideInput(first.cid, { token: "abc" });
       const [connection] = registry.find(kind);
       rs.spyOn(registry, "grantOf").mockRejectedValueOnce(new Error("read failed"));
-      expect(
-        await startConnectionSetup(deps, { idOrKind: connection!.id, grant: "bot" }),
-      ).toMatchObject({ status: "refused", code: 409 });
-      expect(mgr.activeFor(connection!.id, "bot")).toBeNull();
+      expect(await startConnectionSetup(deps, { idOrKind: connection!.id })).toMatchObject({
+        status: "refused",
+        code: 409,
+      });
+      expect(mgr.activeFor(connection!.id)).toBeNull();
     } finally {
       db.close();
     }
@@ -831,10 +834,10 @@ describe("SetupManager over the registry's mailbox", () => {
   it("orders a rejoin through the start helper before a cancel posted after it", async () => {
     const { db, registry, mgr, deps, kind } = pasteRegistry();
     try {
-      const first = await mgr.start({ connectionKind: kind }, "bot");
+      const first = await mgr.start({ connectionKind: kind });
       await mgr.provideInput(first.cid, { token: "abc" });
       const [connection] = registry.find(kind);
-      const request = { idOrKind: connection!.id, grant: "bot", startedBy: "guardian" };
+      const request = { idOrKind: connection!.id, startedBy: "guardian" };
       const live = await startConnectionSetup(deps, request);
       if (live.status !== "started") throw new Error("the reconnect did not start");
       let release!: () => void;
@@ -847,7 +850,7 @@ describe("SetupManager over the registry's mailbox", () => {
       const cancelled = mgr.cancel(live.started.cid)!;
       release();
       await Promise.all([busy, rejoin, cancelled]);
-      expect(mgr.activeFor(connection!.id, "bot")).toBeNull();
+      expect(mgr.activeFor(connection!.id)).toBeNull();
     } finally {
       db.close();
     }
@@ -878,7 +881,7 @@ describe("SetupManager over the registry's mailbox", () => {
       );
       const mgr = new SetupManager({ registry });
       const kind = descriptor.connectionKind;
-      const started = await mgr.start({ connectionKind: kind }, "bot");
+      const started = await mgr.start({ connectionKind: kind });
       let release!: () => void;
       const gate = new Promise<void>((resolve) => {
         release = resolve;
@@ -920,16 +923,16 @@ describe("SetupManager over the registry's mailbox", () => {
       );
       const mgr = new SetupManager({ registry });
       const kind = descriptor.connectionKind;
-      const first = await mgr.start({ connectionKind: kind }, "bot");
+      const first = await mgr.start({ connectionKind: kind });
       await mgr.provideInput(first.cid, { token: "abc" });
       const [connection] = registry.find(kind);
       const target = { connectionKind: kind, connectionId: connection!.id };
-      const reconnect = await mgr.start(target, "bot");
+      const reconnect = await mgr.start(target);
       let refused: Promise<unknown> | undefined;
       await registry.disconnect(connection!.id, {
         disconnecting: () => {
           mgr.endSetupsOf(connection!.id);
-          refused = mgr.start(target, "bot");
+          refused = mgr.start(target);
         },
       });
       expect(mgr.state(reconnect.cid)).toEqual({ status: "cancelled" });

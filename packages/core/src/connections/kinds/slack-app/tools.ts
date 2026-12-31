@@ -40,7 +40,7 @@ function outcomeOf(error: SlackFailure): Effect.Effect<ToolResult, CredentialRej
   if (!("_tag" in error)) return failed(error.message);
   switch (error._tag) {
     case "SlackCredentialRefused":
-      return Effect.fail(new CredentialRejected({ grant: "bot", cause: error }));
+      return Effect.fail(new CredentialRejected({ cause: error }));
     case "SlackCutShort":
       return failed(
         `Slack took the first ${error.sentParts} of this message's ${error.parts} parts, so do not send it whole again. ${

@@ -83,7 +83,7 @@ describe("two WhatsApp numbers", () => {
      *  its running link. */
     const scan = async (number: string, connectionId?: string) => {
       const opened = whatsapp.sockets.length;
-      const { cid } = await manager.start({ connectionKind: "whatsapp", connectionId }, "session");
+      const { cid } = await manager.start({ connectionKind: "whatsapp", connectionId });
       const pairing = await socketOf(opened + 1);
       pairing.user = { id: `${number}:7@s.whatsapp.net` };
       pairing.emit("connection.update", { connection: "open" });

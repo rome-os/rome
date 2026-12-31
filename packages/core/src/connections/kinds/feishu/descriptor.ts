@@ -1,6 +1,6 @@
 // Feishu and Lark connection integration. Channel contract: docs/architecture/channels.md.
 //
-// Feishu shares a single `app` grant between chat and bot operations.
+// Feishu shares a single grant between chat and bot operations.
 // The grant holds the custom-app credentials
 // (appId + appSecret) plus the domain (feishu vs. lark). The transport core —
 // the SDK long connection, the inbound `Message`, markdown send, and the
@@ -10,12 +10,12 @@
 // transport already speaks the channel's record, so inbound and send pass
 // through without a projection.
 //
-// The `app` grant comes from the Feishu setup, which probes the pasted app
+// The grant comes from the Feishu setup, which probes the pasted app
 // id and secret before it saves them.
 //
 // Fault mapping: the running connection is one Effect, which ends by failing:
 // when it cannot open, or once Feishu reports an error. A tenant-access-token
-// auth failure (`isFeishuAuthError`) is a CredentialRejected{ grant: "app" };
+// auth failure (`isFeishuAuthError`) is a CredentialRejected;
 // every other failure is a Disconnected. Stopping the client interrupts it.
 
 import { Data, Effect } from "effect";
@@ -55,7 +55,7 @@ import type { ChatSettingsPort } from "../../types.js";
 
 const log = createLogger("feishu-setup");
 
-/** The `app` grant material — the custom-app credentials (see feishu.ts). */
+/** The grant material — the custom-app credentials (see feishu.ts). */
 export interface FeishuAppMaterial {
   appId: string;
   appSecret: string;
@@ -65,7 +65,7 @@ export interface FeishuAppMaterial {
   appType?: string;
 }
 
-// The `app` grant's profile — the non-secret half of the custom-app identity
+// The grant's profile — the non-secret half of the custom-app identity
 // (appId, the bot's name, which tenant domain, app type). Declared next to the
 // material shape; parse-then-store, and the same schema re-runs on revive
 // (fail-closed). `botName` and `appId` are the display fields; `domain`/`appType`
@@ -533,7 +533,6 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
       return appId && botName ? `${botName} (${appId})` : appId;
     },
     accountIdOf: (record) => (typeof record.appId === "string" && record.appId) || null,
-    grant: "app",
     serviceId: "feishu",
     adapter: feishuServiceAdapter(
       { requestAccess: connect, renewAccess: (_address, credential) => guardianOnly(credential) },
@@ -552,7 +551,7 @@ export function feishuMessaging(deps: FeishuDescriptorDeps): MessagingAdapter {
     chatRules: FEISHU_CHAT_RULES,
     features: ["working", "chats", "directChats"],
     createClient(cred, kit) {
-      // Inline material for the `app` grant (never an external resolver for
+      // Inline material for the grant (never an external resolver for
       // a Talk grant); the setup packs these fields.
       const app = cred.material as unknown as FeishuAppMaterial;
       const config: FeishuConfig = {
@@ -629,9 +628,7 @@ export function feishuMessaging(deps: FeishuDescriptorDeps): MessagingAdapter {
           promised(() => adapter.send(chatId, msg)).pipe(
             // A tenant-access-token failure from send is a refused credential.
             Effect.mapError((error) =>
-              isFeishuAuthError(error)
-                ? new CredentialRejected({ grant: "app", cause: error })
-                : error,
+              isFeishuAuthError(error) ? new CredentialRejected({ cause: error }) : error,
             ),
           ),
       };

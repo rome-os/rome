@@ -5,7 +5,7 @@
 //   2. fault mapping — a fake TelegramUserAdapter (rs.mock) lets us drive a
 //      start rejection and a send failure; the real
 //      isTelegramUserSessionRejected classifier (imported unmocked) decides
-//      CredentialRejected{ grant: "session" } vs. Disconnected.
+//      CredentialRejected vs. Disconnected.
 //   3. the in-epoch session probe — the fake adapter's probe()
 //      throws on demand; an auth failure degrades the grant within one interval,
 //      a network failure is silent, the timer dies with the epoch, and a
@@ -248,22 +248,20 @@ describe("telegram_user inbound delivery", () => {
 });
 
 describe("telegram_user Talker fault mapping", () => {
-  it("maps a not-authorized session at start to CredentialRejected{ grant: 'session' }", async () => {
+  it("maps a not-authorized session at start to CredentialRejected", async () => {
     const h = buildTalker();
     fakeState.startError = new TelegramUserSessionNotAuthorizedError();
     h.start();
     await flush();
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
-    expect((h.faults[0] as CredentialRejected).grant).toBe("session");
   });
 
-  it("maps a 401 at start to CredentialRejected{ grant: 'session' }", async () => {
+  it("maps a 401 at start to CredentialRejected", async () => {
     const h = buildTalker();
     fakeState.startError = rpcError(401, "UNAUTHORIZED");
     h.start();
     await flush();
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
-    expect((h.faults[0] as CredentialRejected).grant).toBe("session");
   });
 
   it("maps an AUTH_KEY_UNREGISTERED RPC error to CredentialRejected", async () => {
@@ -272,7 +270,6 @@ describe("telegram_user Talker fault mapping", () => {
     h.start();
     await flush();
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
-    expect((h.faults[0] as CredentialRejected).grant).toBe("session");
   });
 
   it("maps a generic transport failure at start to Disconnected", async () => {
@@ -284,15 +281,12 @@ describe("telegram_user Talker fault mapping", () => {
     expect(h.faults[0]).not.toBeInstanceOf(CredentialRejected);
   });
 
-  it("throws CredentialRejected{ grant: 'session' } from send() on a session revocation", async () => {
+  it("throws CredentialRejected from send() on a session revocation", async () => {
     const h = buildTalker();
     h.start();
     fakeState.sendError = rpcError(undefined, "SESSION_REVOKED");
     const address = "999" as ChatId;
     await expect(h.talker.send(address, { text: "hi" })).rejects.toBeInstanceOf(CredentialRejected);
-    await expect(h.talker.send(address, { text: "hi" })).rejects.toMatchObject({
-      grant: "session",
-    });
   });
 
   it("rethrows a non-auth send() failure unchanged (not a credential fault)", async () => {
@@ -322,7 +316,6 @@ describe("telegram_user in-epoch session probe", () => {
       fakeState.probeError = rpcError(401, "UNAUTHORIZED");
       await clock.advance(1000); // one probe interval
       expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
-      expect((h.faults[0] as CredentialRejected).grant).toBe("session");
     } finally {
       clock.uninstall();
     }
@@ -420,7 +413,6 @@ describe("several telegram_user accounts", () => {
       registry.giveGrant(
         "telegram_user",
         undefined,
-        "session",
         validCred() as Credential,
         { ...PROFILE, userId },
         { newConnection: true },
@@ -443,14 +435,8 @@ describe("telegram_user probe → grant degradation (registry)", () => {
     try {
       const registry = makeRegistry();
       const conn = await registry.connect("telegram_user");
-      await registry.giveGrant(
-        conn.connectionKind,
-        conn.id,
-        "session",
-        validCred() as Credential,
-        PROFILE,
-      );
-      expect(conn.auth.grants().session).toBe("authorized");
+      await registry.giveGrant(conn.connectionKind, conn.id, validCred() as Credential, PROFILE);
+      expect(conn.grantState()).toBe("authorized");
       expect(conn.isUnlocked("chat")).toBe(true);
 
       // The account revokes the session server-side: the next probe sees it.
@@ -459,7 +445,7 @@ describe("telegram_user probe → grant degradation (registry)", () => {
 
       // renewal is refused, so one probe fault degrades. The status
       // surface then reads needs-reconnect + reason off the ledger.
-      expect(conn.auth.grants().session).toBe("degraded");
+      expect(conn.grantState()).toBe("degraded");
       expect(conn.isUnlocked("chat")).toBe(false);
       const grant = await registry.grantOf(conn.id);
       expect(grant?.state).toBe("degraded");
@@ -478,13 +464,7 @@ describe("telegram_user probe → grant degradation (registry)", () => {
     try {
       const registry = makeRegistry();
       const conn = await registry.connect("telegram_user");
-      await registry.giveGrant(
-        conn.connectionKind,
-        conn.id,
-        "session",
-        validCred() as Credential,
-        PROFILE,
-      );
+      await registry.giveGrant(conn.connectionKind, conn.id, validCred() as Credential, PROFILE);
 
       // Park epoch A's probe in flight (it has read the live client but not yet
       // returned) so a re-login can land underneath it.
@@ -505,8 +485,8 @@ describe("telegram_user probe → grant degradation (registry)", () => {
         }),
         expiresAt: "never",
       };
-      await registry.giveGrant(conn.connectionKind, conn.id, "session", cred2, PROFILE);
-      expect(conn.auth.grants().session).toBe("authorized");
+      await registry.giveGrant(conn.connectionKind, conn.id, cred2, PROFILE);
+      expect(conn.grantState()).toBe("authorized");
 
       // Epoch A's parked probe now fails auth — but it reports through the dead
       // epoch's fault callback, so the registry drops it. No 1000ms is advanced,
@@ -516,7 +496,7 @@ describe("telegram_user probe → grant degradation (registry)", () => {
       await clock.advance(0);
       await clock.advance(0);
 
-      expect(conn.auth.grants().session).toBe("authorized");
+      expect(conn.grantState()).toBe("authorized");
       expect(conn.isUnlocked("chat")).toBe(true);
     } finally {
       clock.uninstall();

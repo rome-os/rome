@@ -46,7 +46,7 @@ export function connectionsWorld(db: DrizzleDb, cases: readonly AccountCase[] = 
       const { kind, fills } = each;
       platforms.get(kind)!.who = who;
       const target = { connectionKind: kind, ...(fixing ? { connectionId: fixing } : {}) };
-      const { cid } = await setups.start(target, registry.getDescriptor(kind)!.grant);
+      const { cid } = await setups.start(target);
       while (true) {
         const state = setups.state(cid);
         if (!state) throw new Error(`the setup of ${kind} is gone`);

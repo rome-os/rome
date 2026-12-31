@@ -32,7 +32,6 @@ describe("a channel's Connection across epochs", () => {
       connectionKind: "discord",
       agentSummary: "A service for tests.",
       needsRomeCloud: false,
-      grant: "bot",
       auth: pasted(),
     };
     const messaging = uncheckedAdapter({
@@ -79,7 +78,7 @@ describe("a channel's Connection across epochs", () => {
       received.push(event.message.messageId);
     });
 
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+    await registry.giveGrant(connection.connectionKind, connection.id, {
       material: { token: "first" },
       expiresAt: "never",
     });
@@ -103,7 +102,7 @@ describe("a channel's Connection across epochs", () => {
     ).resolves.toMatchObject({ messageId: "sent-1" });
 
     // A new grant starts a new talker.
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+    await registry.giveGrant(connection.connectionKind, connection.id, {
       material: { token: "second" },
       expiresAt: "never",
     });
@@ -151,7 +150,6 @@ describe("a channel's Connection across epochs", () => {
         connectionKind: "telegram",
         agentSummary: "A service for tests.",
         needsRomeCloud: false,
-        grant: "bot",
         auth: pasted(),
       },
       {
@@ -171,7 +169,7 @@ describe("a channel's Connection across epochs", () => {
     const admit = rs.fn(async () => false);
     connectionPorts({ ...portsOver(registry), admit }, "telegram");
     const connection = await registry.connect("telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+    await registry.giveGrant(connection.connectionKind, connection.id, {
       material: { token: "t" },
       expiresAt: "never",
     });

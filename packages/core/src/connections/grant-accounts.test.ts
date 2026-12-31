@@ -75,7 +75,6 @@ describe("recordGrantAccounts", () => {
       const fixed = await registry.giveGrant(
         SERVICE,
         third.id,
-        "bot",
         { material: { token: "t-3" }, expiresAt: "never" },
         { botId: "100" },
       );

@@ -1,11 +1,11 @@
-// In-memory connection setup sessions keyed by addressed grant.
+// In-memory connection setup sessions keyed by what they connect.
 //
-// One active setup per addressed grant. A setup's start, answers and cancel
+// One active setup per connection, or per kind to connect. A setup's start, answers and cancel
 // are each a turn of its kind's mailbox, ordered with the grant it ends in and
 // with every other command on the kind; the turn only decides, and the setup
 // runs on outside it. The key is the connection id the setup
 // route resolved (real connection) or the bare connection kind (offerable
-// placeholder that has no row yet), joined with the grant. A duplicate start on
+// placeholder that has no row yet). A duplicate start on
 // a live setup re-attaches to it; `force` cancels-and-replaces (explicit cancel
 // then start begins fresh). Sessions do NOT survive a process restart
 // (resurrection is deferred — `ctx.step` keeps the door open). A finished setup
@@ -45,7 +45,6 @@ export interface SetupRegistry {
   giveGrant(
     connectionKind: string,
     connectionId: string | undefined,
-    grant: string,
     credential: Credential,
     profile: ProfileRecord | undefined,
     opts?: GiveGrantOptions,
@@ -77,13 +76,10 @@ export interface SetupTarget {
  *  guardian back to. */
 export type SetupReturnOutcome = SetupInputOutcome & { returnOrigin?: string };
 
-/** Raised when a start targets a grant whose descriptor declares no setup. */
+/** Raised when a start targets a kind whose descriptor declares no setup. */
 export class NoSetupError extends Error {
-  constructor(
-    readonly connectionKind: string,
-    readonly grant: string,
-  ) {
-    super(`No setup for grant "${grant}" of connection kind "${connectionKind}".`);
+  constructor(readonly connectionKind: string) {
+    super(`No setup for connection kind "${connectionKind}".`);
     this.name = "NoSetupError";
   }
 }
@@ -123,7 +119,6 @@ export interface SetupStart {
 interface Managed {
   cid: string;
   target: SetupTarget;
-  grant: string;
   session: SetupSession;
   /** The Rome Cloud account of the person who started the setup. */
   startedBy?: string;
@@ -159,15 +154,9 @@ export interface SetupStartOptions {
   origin?: ConnectOrigin;
 }
 
-/** The active-setup key: the addressed connection id, or the connection kind for a
- *  placeholder, joined with the grant. */
-function keyOf(idOrKind: string, grant: string): string {
-  return `${idOrKind}\u0000${grant}`;
-}
-
 /** A fix is keyed by its connection, a new connection by its kind. */
-function keyOfTarget(target: SetupTarget, grant: string): string {
-  return keyOf(target.connectionId ?? target.connectionKind, grant);
+function keyOf(target: SetupTarget): string {
+  return target.connectionId ?? target.connectionKind;
 }
 
 /** The `state` query param carried by a redirect URL — the return-leg
@@ -190,22 +179,18 @@ export class SetupManager {
     this.#deps = deps;
   }
 
-  /** Start a setup for the addressed `(target, grant)`, or re-attach to the one
+  /** Start a setup for the addressed `target`, or re-attach to the one
    *  already running there. `force` cancels a live setup and starts a fresh one.
    *  A start by someone other than the live setup's `startedBy`
    *  starts a fresh setup, as `force` does, because what the live one showed,
    *  such as a link only its starter may finish, is not theirs. So does a
    *  start to another address than the live setup's. Answers once the setup has
    *  reached its first state, such as a form or a link. */
-  async start(
-    target: SetupTarget,
-    grant: string,
-    opts: SetupStartOptions = {},
-  ): Promise<SetupStart> {
+  async start(target: SetupTarget, opts: SetupStartOptions = {}): Promise<SetupStart> {
     if (this.#stopped) throw new SetupRefusedError("stopping", target.connectionKind);
     const { managed, reattached } = await this.#deps.registry.inGroup(
       target.connectionKind,
-      async () => this.#startInTurn(target, grant, opts),
+      async () => this.#startInTurn(target, opts),
     );
     // A new setup answers with its first form or link; one joined answers
     // with the form or link it shows, else with the next.
@@ -218,7 +203,6 @@ export class SetupManager {
    *  setup. */
   async #startInTurn(
     target: SetupTarget,
-    grant: string,
     opts: SetupStartOptions,
   ): Promise<{ managed: Managed; reattached: boolean }> {
     if (this.#stopped) throw new SetupRefusedError("stopping", target.connectionKind);
@@ -236,9 +220,9 @@ export class SetupManager {
     // Read before a live setup ends: the kind of a service being added is
     // registered only while a setup of it runs.
     const descriptor = this.#deps.registry.getDescriptor(target.connectionKind);
-    const fn = descriptor?.grant === grant ? accessOf(descriptor).requestAccess : undefined;
-    if (!fn) throw new NoSetupError(target.connectionKind, grant);
-    const key = keyOfTarget(target, grant);
+    const fn = descriptor ? accessOf(descriptor).requestAccess : undefined;
+    if (!fn) throw new NoSetupError(target.connectionKind);
+    const key = keyOf(target);
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {
       if (
@@ -269,7 +253,6 @@ export class SetupManager {
     const managed: Managed = {
       cid,
       target,
-      grant,
       session,
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
       ...(opts.address ? { address: opts.address } : {}),
@@ -317,18 +300,18 @@ export class SetupManager {
   }
 
   /** The id of the live setup addressed by `idOrKind` (a connection id, or a
-   *  connection kind for a placeholder) and `grant`, or null when none is active. */
-  activeFor(idOrKind: string, grant: string): string | null {
-    const managed = this.#byKey.get(keyOf(idOrKind, grant));
+   *  connection kind for a placeholder), or null when none is active. */
+  activeFor(idOrKind: string): string | null {
+    const managed = this.#byKey.get(idOrKind);
     return managed && !managed.session.isTerminal ? managed.cid : null;
   }
 
-  /** The id of the live setup addressed by `idOrKind` and `grant` that
+  /** The id of the live setup addressed by `idOrKind` that
    *  `startedBy` started, or null when none is. A page lists only this one,
    *  because another person's setup may show a link only its starter may
    *  finish. */
-  activeStartedBy(idOrKind: string, grant: string, startedBy: string | undefined): string | null {
-    const managed = this.#byKey.get(keyOf(idOrKind, grant));
+  activeStartedBy(idOrKind: string, startedBy: string | undefined): string | null {
+    const managed = this.#byKey.get(idOrKind);
     if (!managed || managed.session.isTerminal) return null;
     return managed.startedBy === startedBy ? managed.cid : null;
   }
@@ -471,7 +454,7 @@ export class SetupManager {
    *  participant prepares from async reads BEFORE the turn, and its write runs
    *  as a synchronous participant inside the transaction. */
   async #commit(managed: Managed, given: SetupGrant, signal: AbortSignal): Promise<SetupCommitted> {
-    const { target, grant } = managed;
+    const { target } = managed;
     if (signal.aborted) throw new SetupAbortError();
     const ownAccount = ownAccountOf(this.#deps.registry, target.connectionKind, given);
     const joined =
@@ -487,7 +470,6 @@ export class SetupManager {
     const connection = await this.#deps.registry.giveGrant(
       target.connectionKind,
       target.connectionId,
-      grant,
       given.credential,
       given.profile,
       {

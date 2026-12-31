@@ -71,7 +71,7 @@ describe("ownAccountConnected", () => {
       guardian,
       registry,
       run: async (id = "", connectionId?: string) => {
-        const started = await manager.start({ connectionKind: KIND, connectionId }, "bot");
+        const started = await manager.start({ connectionKind: KIND, connectionId });
         return (await manager.provideInput(started.cid, { id }))?.state.status;
       },
     };
@@ -182,7 +182,7 @@ describe("a LinkedIn connect", () => {
     );
     const manager = new SetupManager({ registry, participant: ownAccountConnected() });
     const run = async (connectionId?: string) => {
-      const started = await manager.start({ connectionKind: "linkedin", connectionId }, "session");
+      const started = await manager.start({ connectionKind: "linkedin", connectionId });
       await rs.waitFor(() => expect(manager.state(started.cid)?.status).toBe("done"));
     };
     return { members, guardian, store, registry, whoami, run };

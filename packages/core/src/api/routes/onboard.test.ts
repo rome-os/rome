@@ -133,7 +133,7 @@ describe("an own-account connect on a Rome set up through onboarding", () => {
       { messaging },
     );
     const manager = new SetupManager({ registry, participant: ownAccountConnected() });
-    const started = await manager.start({ connectionKind: descriptor.connectionKind }, "bot");
+    const started = await manager.start({ connectionKind: descriptor.connectionKind });
     expect((await manager.provideInput(started.cid, {}))?.state.status).toBe("done");
 
     const enter = accountEntry({ db: testDb.db });

@@ -84,7 +84,7 @@ describe("a receiving client", () => {
   it("goes on after it reports its credential rejected", async () => {
     let on = true;
     const { faults, stop } = start((_deliver, rejected) =>
-      Effect.sync(() => rejected(new CredentialRejected({ grant: "bot" }))).pipe(
+      Effect.sync(() => rejected(new CredentialRejected())).pipe(
         Effect.andThen(Effect.never),
         Effect.ensuring(Effect.sync(() => (on = false))),
       ),
@@ -111,7 +111,7 @@ describe("a receiving client", () => {
 
 describe("settled", () => {
   it("answers an Effect as a promise that rejects with its own error, and the rest as it is", async () => {
-    const refused = new CredentialRejected({ grant: "bot" });
+    const refused = new CredentialRejected();
     expect(await settled(Effect.succeed("sent"))).toBe("sent");
     await expect(settled(Effect.fail(refused))).rejects.toBe(refused);
     expect(settled(undefined)).toBeUndefined();

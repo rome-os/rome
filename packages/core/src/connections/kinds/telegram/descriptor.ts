@@ -1,6 +1,6 @@
 // Telegram connection integration. Channel contract: docs/architecture/channels.md.
 //
-// Telegram is a messaging client with a single `bot` grant (a pasted bot token). The
+// Telegram is a messaging client with a pasted bot token. The
 // transport core — the inbound `Message`, attachment extraction, send
 // formatting — is `TelegramAdapter` (packages/core/src/connections/kinds/telegram/telegram.ts),
 // wrapped here so the runtime's grant-epoch lifecycle and fault→grant-state
@@ -9,7 +9,7 @@
 // transient reconnect internally (auto-retries dropped long-polls); only
 // TERMINAL failures reach `fault`:
 //   - auth failure (401 Unauthorized from getMe/getUpdates/sendMessage) →
-//     CredentialRejected{ grant: "bot" } → runtime renews once, then degrades.
+//     CredentialRejected → runtime renews once, then degrades.
 //   - any other terminal transport failure → Disconnected → runtime backs off
 //     and rebuilds.
 
@@ -39,9 +39,9 @@ export function isTelegramAuthError(err: unknown): boolean {
 
 /** The refused credential `error` tells of, or null when it tells of none. */
 const refusalOf = (error: Error): CredentialRejected | null =>
-  isTelegramAuthError(error) ? new CredentialRejected({ grant: "bot", cause: error }) : null;
+  isTelegramAuthError(error) ? new CredentialRejected({ cause: error }) : null;
 
-// The `bot` grant's profile — the identity @BotFather reports for the token
+// The grant's profile — the identity @BotFather reports for the token
 // (getMe). Declared next to the material shape ({ token }); the parse OUTPUT is
 // exactly what lands on the grant row as the opaque ProfileRecord, and the same
 // schema re-runs on revive so a stored record that no longer matches fails loudly
@@ -206,7 +206,6 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
     finishesOn: "web",
     reviveProfile: (record) => reviveTelegramProfile(record),
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
-    grant: "bot",
     auth: botScheme,
   };
 }

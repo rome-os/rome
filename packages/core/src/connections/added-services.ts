@@ -25,9 +25,6 @@ import type { ConnectionDescriptor, Account, Credential } from "./types.js";
 
 const log = createLogger("connections");
 
-/** The name of the one grant of every added service. */
-export const ADDED_SERVICE_GRANT = "access";
-
 /** How Rome reaches an added service. It knows no name, no account and nothing
  *  of what Rome keeps. */
 export interface AddedServiceAccess {
@@ -570,7 +567,6 @@ export class RomeAddedServices implements AddedServices {
       get label() {
         return record()?.name ?? url.host;
       },
-      grant: ADDED_SERVICE_GRANT,
       finishesOn: "web",
       reviveProfile: (profile) => ({
         displayName: profileSchema.parse(profile).account,

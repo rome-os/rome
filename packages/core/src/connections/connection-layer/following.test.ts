@@ -69,7 +69,6 @@ function rome() {
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
     label: "Forge",
-    grant: "account",
     accountIdOf: ({ login }) => String(login),
     accountText: ({ login }) => String(login),
     address: "https://forge.example",
@@ -151,7 +150,6 @@ function rome() {
       registry.giveGrant(
         "forge",
         over.id,
-        "account",
         { material: { token: over.token ?? login }, expiresAt: "never" },
         { login },
         over.id ? {} : { newConnection: true },

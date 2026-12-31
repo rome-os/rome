@@ -14,7 +14,7 @@ import type { CapabilityStatus } from "./types.js";
 
 const request = { headers: {}, body: new Uint8Array([123, 125]) };
 const RUNNING = { state: "unlocked" } as const;
-const NOT_RUNNING = { state: "needs-auth", missingGrants: ["bot"] } as CapabilityStatus;
+const NOT_RUNNING = { state: "needs-auth" } as CapabilityStatus;
 const closed = (id: string) => new IngressUnavailable(id);
 
 /** Each connection's answer to a request, and its chat status (running unless named). */

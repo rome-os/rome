@@ -25,7 +25,7 @@ describe("connection events", () => {
   it("raises connected once at the grant that mints the connection", async () => {
     const { registry, fixture, heard, close } = setup();
     try {
-      await registry.giveGrant("fake-telegram", undefined, "bot", fixture.validCredential());
+      await registry.giveGrant("fake-telegram", undefined, fixture.validCredential());
 
       expect(heard).toEqual(["connected fake-telegram"]);
     } finally {
@@ -37,8 +37,8 @@ describe("connection events", () => {
     const { registry, fixture, heard, close } = setup();
     try {
       const connection = await registry.connect("fake-telegram");
-      await registry.giveGrant("fake-telegram", connection.id, "bot", fixture.validCredential());
-      await registry.giveGrant("fake-telegram", connection.id, "bot", fixture.validCredential());
+      await registry.giveGrant("fake-telegram", connection.id, fixture.validCredential());
+      await registry.giveGrant("fake-telegram", connection.id, fixture.validCredential());
 
       expect(heard).toEqual([
         "connected fake-telegram",
@@ -56,7 +56,6 @@ describe("connection events", () => {
       const connection = await registry.giveGrant(
         "fake-telegram",
         undefined,
-        "bot",
         fixture.validCredential(),
       );
       heard.length = 0;
@@ -77,7 +76,7 @@ describe("connection events", () => {
       const connection = await registry.connect("fake-telegram");
 
       await expect(
-        registry.giveGrant("fake-telegram", connection.id, "bot", fixture.validCredential()),
+        registry.giveGrant("fake-telegram", connection.id, fixture.validCredential()),
       ).rejects.toThrow("injected subscriber failure");
 
       await expect(repository.grantOf(connection.id)).resolves.toMatchObject({
@@ -97,7 +96,6 @@ describe("connection events", () => {
       const connection = await registry.giveGrant(
         "fake-telegram",
         undefined,
-        "bot",
         fixture.validCredential(),
       );
 

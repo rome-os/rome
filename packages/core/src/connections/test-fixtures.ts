@@ -30,7 +30,6 @@ import type {
   AuthScheme,
   ConnectionDescriptor,
   Credential,
-  GrantName,
   LiveMessagingClient,
   MailboxDelivery,
   MailboxRead,
@@ -512,7 +511,6 @@ export function makePasteTalk(
     needsRomeCloud: false,
     // Names its account by the profile's `botId`, as Telegram does.
     accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
-    grant: "bot",
     auth: pasted(),
   };
   const messaging = uncheckedAdapter({
@@ -573,7 +571,6 @@ export function makeBotAll(): BotAllFixture {
     connectionKind: "fake-discord",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    grant: "bot",
     ...fakeService(actorFactory, botScheme),
   };
 
@@ -613,7 +610,6 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
     connectionKind: "fake-github",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    grant: "user",
     ...fakeService(actorFactory, userScheme),
   };
 
@@ -683,7 +679,6 @@ export function makeCopiedGrant(opts?: { successCount?: number }): CopiedGrantFi
     connectionKind: "fake-oauth-provider",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    grant: "user",
     auth: userScheme,
     reviveProfile: ({ login }) => ({
       displayName: undefined,

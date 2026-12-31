@@ -68,7 +68,6 @@ const profile = accountProfile(schema, (profile) => ({
 }));
 
 export const shopifyKind: OAuthKind = {
-  grant: "store",
   profile: {
     ...profile,
     read(raw) {
