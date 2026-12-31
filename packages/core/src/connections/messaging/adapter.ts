@@ -10,7 +10,7 @@ import type {
   MessageReceipt,
   OutgoingMessage,
 } from "@rome-os/app-runtime";
-import type { Community, NeededSetting } from "@rome/api-types/connection-kinds";
+import type { ChatLink, Community, NeededSetting } from "@rome/api-types/connection-kinds";
 import type { Effect, Scope } from "effect";
 import type { CredentialRejected, Disconnected } from "../errors.js";
 import type { Message } from "./message.js";
@@ -178,8 +178,8 @@ export class PrivateMessageRefused extends Error {
   }
 }
 
-/** What a running client last read about its account on the platform, for
- *  Settings. An absent member is one the app does not read. */
+/** What a running client knows of its account on the platform. An absent member
+ *  is one the app has nothing to say of. */
 export interface AccountStatus {
   /** The settings on the platform this account is missing. Any makes the
    *  connection need setup (docs/design/connections.md). */
@@ -187,6 +187,15 @@ export interface AccountStatus {
   /** True while a read of those settings has not answered, so they may change
    *  within seconds. */
   checking?(): boolean;
+  /** The settings this account needs that Rome cannot read on the platform, for
+   *  the guardian to make sure of. They never make the connection need setup. */
+  settingsToCheck?(): NeededSetting[];
+  /** How to open a chat with the account on the platform, or null when nothing
+   *  says. */
+  chatLink?(): ChatLink | null;
+  /** The name a mention of the account shows, or null when nothing says. Absent,
+   *  it is the account's handle. */
+  mentionedAs?(): string | null;
   /** The communities the account is in, for an app whose account is told apart
    *  by them. */
   communities?(): Community[];

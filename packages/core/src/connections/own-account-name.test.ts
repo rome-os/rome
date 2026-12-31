@@ -1,8 +1,9 @@
 import { describe, expect, it } from "@rstest/core";
 import { reviveDiscordProfile } from "./kinds/discord/descriptor.js";
-import { reviveFeishuProfile } from "./kinds/feishu/descriptor.js";
+import { createFeishuDescriptor, type FeishuDescriptorDeps } from "./kinds/feishu/descriptor.js";
 import { ownAccountNames, ownAccountsShown } from "./own-account-name.js";
-import type { ProfileDisplay, ProfileRecord } from "./types.js";
+import { fakeKit } from "./test-fixtures.js";
+import type { Connection, ProfileDisplay, ProfileRecord } from "./types.js";
 
 function registry(
   profile: Record<string, unknown> | null,
@@ -12,12 +13,19 @@ function registry(
     email: undefined,
     avatarUrl: undefined,
   }),
-  mentionedBy?: "handle" | "displayName",
+  client: { mentionedAs?: () => string | null } | null = {},
 ) {
   return {
-    all: () => [{ id: "conn-1", connectionKind: "discord" }],
+    all: () => [
+      {
+        id: "conn-1",
+        connectionKind: "discord",
+        isUnlocked: () => client !== null,
+        accountStatus: () => client ?? {},
+      } as unknown as Connection,
+    ],
     grantOf: async () => (profile ? { profile } : null),
-    getDescriptor: () => ({ label: "Discord", reviveProfile: revive, mentionedBy }),
+    getDescriptor: () => ({ label: "Discord", reviveProfile: revive }),
   } as unknown as Parameters<typeof ownAccountNames>[0];
 }
 
@@ -28,18 +36,31 @@ describe("ownAccountNames", () => {
     ).toBe("scout");
   });
 
-  it("names the account by its display name where its kind's mention shows that", async () => {
+  it("names the account as its client says a mention shows it", async () => {
     const profile = { displayName: "Scout", handle: "id-1" };
-    expect(await ownAccountNames(registry(profile, undefined, "displayName"))("conn-1")).toBe(
-      "Scout",
-    );
+    const named = (name: string | null) =>
+      ownAccountNames(registry(profile, undefined, { mentionedAs: () => name }))("conn-1");
+    expect(await named("Scout")).toBe("Scout");
+    // Not by its handle, which the client says is not what a mention shows.
+    expect(await named(null)).toBeNull();
   });
 
-  it("names a Feishu account by its bot, not its application id", async () => {
-    const profile = { appId: "cli_a1b2", botName: "Rome" };
-    expect(
-      await ownAccountNames(registry(profile, reviveFeishuProfile, "displayName"))("conn-1"),
-    ).toBe("Rome");
+  it("names a Feishu account by its bot, not its application id", () => {
+    const clientOf = (profile: ProfileRecord) =>
+      createFeishuDescriptor({
+        createChannel: () => ({}),
+      } as unknown as FeishuDescriptorDeps).capabilities.messaging!.createClient(
+        { material: { appId: "cli_a1b2", appSecret: "s", domain: "feishu" }, expiresAt: "never" },
+        fakeKit({ profile }).kit,
+      );
+    expect(clientOf({ appId: "cli_a1b2", botName: "Rome" }).status?.mentionedAs?.()).toBe("Rome");
+    expect(clientOf({ appId: "cli_a1b2" }).status?.mentionedAs?.()).toBeNull();
+  });
+
+  it("names no account whose sign-in is broken", async () => {
+    expect(await ownAccountNames(registry({ handle: "Rome" }, undefined, null))("conn-1")).toBe(
+      null,
+    );
   });
 
   it("names a Discord account by its bot's username", async () => {
