@@ -5,8 +5,8 @@ import { gmailReader } from "./gmail/adapter.js";
 import { GMAIL_READ_SCOPE } from "./gmail/api.js";
 import { type MailReader, pullFrom } from "./mail-reader.js";
 import { MAIL_READ_ACTION, MAIL_SEARCH_ACTION, registerMailActions } from "./mail-search.js";
+import { oauthKindOf } from "./oauth/descriptor.js";
 import { oauthDescriptor } from "./oauth/test-descriptor.js";
-import { outlookReader } from "./outlook/adapter.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { Act } from "./types.js";
 import { acting } from "./test-fixtures.js";
@@ -110,12 +110,12 @@ function run(name: string, args: Record<string, unknown>) {
     {
       id: gmailId,
       connectionKind: "google",
-      reader: gmailReader,
+      reader: oauthKindOf("google").mailReader!,
     },
     {
       id: "outlook",
       connectionKind: "microsoft",
-      reader: outlookReader,
+      reader: oauthKindOf("microsoft").mailReader!,
     },
   ]
     .filter(({ connectionKind }) => !missing.includes(connectionKind))

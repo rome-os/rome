@@ -16,9 +16,9 @@ let act: Act;
 let refuse: number | null;
 let fetched: string[];
 
-async function connect(scopes = [GMAIL_READ_SCOPE]) {
+async function connect(scopes = [GMAIL_READ_SCOPE], kind: "google" | "microsoft" = "google") {
   account?.close();
-  account = await mailAccount("google", scopes);
+  account = await mailAccount(kind, scopes);
   connectionId = account.connection.id;
   act = account.connection.act!;
 }
@@ -149,5 +149,12 @@ describe("pull actions", () => {
       await run(PULL_READ_ACTION, { connectionId, ids: ["m1"] }),
     ])
       expect(answer).toEqual({ status: "error", error: "Gmail could not be read: HTTP 500" });
+  });
+});
+
+it("counts an Outlook account that may be read as a source that works", async () => {
+  await connect(["Mail.Read"], "microsoft");
+  expect(await run(PULL_SOURCES_ACTION, {})).toMatchObject({
+    data: { sources: [{ connectionId, kind: "microsoft", working: true }] },
   });
 });
