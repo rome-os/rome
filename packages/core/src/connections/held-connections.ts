@@ -22,11 +22,7 @@ export function accountNameOf(
     const text = descriptor.accountText?.(profile);
     if (text) return text;
     const shown = descriptor.reviveProfile?.(profile);
-    const name =
-      shown?.[descriptor.mentionedBy ?? "handle"] ??
-      shown?.handle ??
-      shown?.email ??
-      shown?.displayName;
+    const name = shown?.handle ?? shown?.email ?? shown?.displayName;
     return name || undefined;
   } catch (error) {
     // One account's record must not cost the others their tools.

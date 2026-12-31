@@ -324,11 +324,6 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
     // Finished on the dashboard: its setup asks for the channel's id and secret in a form.
     finishesOn: "web",
     reviveProfile: toLineDisplay,
-    settingsToCheck: (record) => lineSettingsToCheck(basicIdOf(record)),
-    chatLinkOf: (record) => {
-      const basicId = basicIdOf(record);
-      return basicId ? lineChatLink(basicId) : null;
-    },
     accountIdOf: (record) =>
       typeof record.botUserId === "string" && record.botUserId ? record.botUserId : null,
     link: "own_account",
@@ -425,6 +420,11 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                 }),
               ),
             status: {
+              settingsToCheck: () => lineSettingsToCheck(basicIdOf(kit.profile)),
+              chatLink() {
+                const named = basicIdOf(kit.profile);
+                return named ? lineChatLink(named) : null;
+              },
               neededSettings(): NeededSetting[] {
                 if (!webhookOff) return [];
                 // While it is off, someone may be turning it on: read it again

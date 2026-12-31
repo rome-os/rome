@@ -736,6 +736,7 @@ export function fakeKit({
     kit: {
       connectionId: "conn-1",
       accountId: null,
+      profile: {},
       privateState: {
         load: Effect.succeed(kept),
         save: (state) => Effect.sync(() => void saved.push(state)),
