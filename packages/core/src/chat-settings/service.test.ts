@@ -27,7 +27,7 @@ import {
 import { portsOver } from "../test/fake-connections.js";
 import { uncheckedAdapter } from "../connections/test-fixtures.js";
 
-/** The rules each kind declares, as its descriptor does. */
+/** The rules each kind declares, as its messaging adapter does. */
 const CHAT_RULES = {
   discord: DISCORD_CHAT_RULES,
   feishu: FEISHU_CHAT_RULES,
@@ -47,10 +47,10 @@ function directoryDescriptor(
   return {
     connectionKind: service,
     grant: "bot",
-    chatRules: CHAT_RULES[service],
     auth: pasted(),
     capabilities: {
       messaging: uncheckedAdapter({
+        chatRules: CHAT_RULES[service],
         features: ["chats"],
         createClient(_cred, kit): AnyMessagingClient {
           const chats: MessagingFeatures["chats"] = {

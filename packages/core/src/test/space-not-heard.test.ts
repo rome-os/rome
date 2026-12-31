@@ -57,7 +57,7 @@ async function rome() {
         throw new Error("no chat has a setting");
       },
     },
-    rulesOf: (kind) => registry.getDescriptor(kind)?.chatRules,
+    rulesOf: (kind) => registry.getDescriptor(kind)?.capabilities.messaging?.chatRules,
   });
   const ports = connectionPorts(
     { ...portsOver(registry, undefined, undefined, messaging), admit: heardInChat },

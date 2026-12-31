@@ -34,6 +34,7 @@ import { EMAIL_SETTINGS_KEY, EmailAdapter, type EmailInboxCoordinates } from "./
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
 import type { MailProvider } from "./rome-cloud-mail.js";
 import { z } from "zod";
+import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import { Disconnected, GrantNotWanted } from "../../errors.js";
 import { promised } from "../../promised.js";
@@ -268,10 +269,12 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
   // The one-click provision setup: confirm (the Connect click) →
   // provision the Rome Cloud inbox → single terminal write of the provisioned
   // coordinates + address profile.
-  inboxScheme.setup = makeEmailSetup({
-    provision: () => deps.provider.provision(),
-    settings: deps.settingsRepo,
-  });
+  inboxScheme.setup = throughRomeCloud(
+    makeEmailSetup({
+      provision: () => deps.provider.provision(),
+      settings: deps.settingsRepo,
+    }),
+  );
 
   return {
     connectionKind: "email",
@@ -283,11 +286,12 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
     reviveProfile: (record) => reviveEmailProfile(record),
     accountIdOf: (record) => (typeof record.address === "string" && record.address) || null,
     grant: "inbox",
-    // Every email wakes the agent, and no rule is the guardian's to set.
-    chatRules: EMAIL_CHAT_RULES,
     auth: inboxScheme,
     capabilities: {
       messaging: messagingAdapter({
+        whose: "rome",
+        // Every email wakes the agent, and no rule is the guardian's to set.
+        chatRules: EMAIL_CHAT_RULES,
         features: ["attachments"],
         createClient(cred, kit) {
           const material = cred.material as unknown as EmailInboxMaterial;

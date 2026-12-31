@@ -8,6 +8,7 @@
 //
 // All factories produce plain objects — no singletons, safe to call per test.
 
+import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import type { Attachment, ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
 import type * as connections from "./messaging/message.js";
 import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } from "./errors.js";
@@ -184,8 +185,10 @@ export type DrivenTalker = AnsweringTalker & {
 /** An adapter whose features need not agree with its client, for a test whose
  *  client changes under it. A kind uses `messagingAdapter`. */
 export const uncheckedAdapter = (
-  adapter: Pick<MessagingAdapter, "features" | "receives" | "createClient">,
-): MessagingAdapter => adapter as MessagingAdapter;
+  adapter: Pick<MessagingAdapter, "features" | "receives" | "createClient"> &
+    Partial<Pick<MessagingAdapter, "whose" | "chatRules">>,
+): MessagingAdapter =>
+  ({ whose: "rome", chatRules: SESSION_RESET_ONLY_CHAT_RULES, ...adapter }) as MessagingAdapter;
 
 /** `talker` as the registry drives it. */
 export function driven(talker: AnyMessagingClient): DrivenTalker {
@@ -497,7 +500,10 @@ export interface PasteTalkFixture {
 }
 
 export function makePasteTalk(
-  opts?: FakeTalkerOptions & { features?: readonly (keyof MessagingFeatures)[] },
+  opts?: FakeTalkerOptions & {
+    features?: readonly (keyof MessagingFeatures)[];
+    whose?: MessagingAdapter["whose"];
+  },
 ): PasteTalkFixture {
   const talkerFactory = makeFakeTalkerFactory(opts);
 
@@ -505,11 +511,11 @@ export function makePasteTalk(
     connectionKind: "fake-telegram",
     // Names its account by the profile's `botId`, as Telegram does.
     accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
-    link: "own_account",
     grant: "bot",
     auth: pasted(),
     capabilities: {
       messaging: uncheckedAdapter({
+        ...(opts?.whose ? { whose: opts.whose } : {}),
         features: opts?.features ?? [],
         createClient: (cred) => talkerFactory.build(cred),
       }),

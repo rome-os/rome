@@ -287,11 +287,9 @@ export function makeLinkedInSetup(deps: {
     }
 
     const profile = linkedinProfileFromIdentity(identity, new Date()) ?? undefined;
-    const signedInAs = profile ? linkedinAccountIdOf(profile) : null;
     return {
       credential: browserSessionCredential(browserId),
       profile,
-      ...(signedInAs ? { connectedBy: { id: signedInAs } } : {}),
       summary: {
         title: "LinkedIn connected",
         body: [
@@ -340,9 +338,6 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
     reviveProfile: (record) => reviveLinkedInProfile(record),
     accountIdOf: linkedinAccountIdOf,
     grant: "session",
-    // Today's behaviour, stated: chats wake on every message the platform
-    // delivers, and only the session reset is the guardian's to set.
-    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: sessionScheme,
     // Rome's own browser stays as it is, and so does the sign-in in it.
     onDisconnect: ({ material }) => {
@@ -356,6 +351,10 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
     },
     capabilities: {
       messaging: messagingAdapter({
+        whose: "person",
+        // Today's behaviour, stated: chats wake on every message the platform
+        // delivers, and only the session reset is the guardian's to set.
+        chatRules: SESSION_RESET_ONLY_CHAT_RULES,
         features: ["directChats"],
         // The inbox is mirrored into the store by the poller; nothing is
         // delivered as an inbound turn.

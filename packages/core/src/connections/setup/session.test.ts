@@ -122,7 +122,6 @@ describe("SetupSession", () => {
     const grant: SetupGrant = {
       credential: CRED,
       profile: { botUsername: "rome" },
-      connectedBy: { id: "guardian-123" },
       summary: { title: "Connected" },
     };
     const fn: SetupFn = (interact) =>

@@ -25,18 +25,18 @@ function rome({ db = createTestDb().db, connected = ["c1", "c2", "c3"] } = {}) {
     {
       id: "c1",
       connectionKind: "divided",
-      link: "own_account",
+      whose: "rome",
       client: { send, spaces: { list: () => (app.hangs ? new Promise(() => {}) : app.spaces) } },
       works: () => !app.down,
     },
     {
       id: "c2",
       connectionKind: "whole",
-      link: "own_account",
+      whose: "rome",
       client: { send },
       works: () => !app.down,
     },
-    { id: "c3", connectionKind: "persons", link: "delegate", client: { send } },
+    { id: "c3", connectionKind: "persons", whose: "person", client: { send } },
   ];
   const accounts: Record<string, Account> = { c1: DIVIDED, c2: WHOLE, c3: PERSONS };
   const messaging = messagingOver(

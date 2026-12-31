@@ -125,7 +125,7 @@ describe("Rome's Discord bot connection", () => {
     ).rejects.toThrow("Discord is unavailable right now.");
   });
 
-  it("answers as the guardian's Concierge with no chat rules, and lets go at the Worker on disconnect", async () => {
+  it("offers no chat rules, and lets go at the Worker on disconnect", async () => {
     const disconnect = rs.fn(() => Effect.void);
     const descriptor = createDiscordAppDescriptor({
       cloud: cloud({ disconnect }),
@@ -135,9 +135,7 @@ describe("Rome's Discord bot connection", () => {
     expect(descriptor).toMatchObject({
       connectionKind: "discord_app",
       label: "Discord",
-      link: "own_account",
-      startsWithConcierge: true,
-      chatRules: { offers: [] },
+      capabilities: { messaging: { chatRules: { offers: [] } } },
     });
     expect(descriptor.accountIdOf?.({ botId: "1", botUsername: "Rome" })).toBe("1");
     await Effect.runPromise(

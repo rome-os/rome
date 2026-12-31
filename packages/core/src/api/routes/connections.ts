@@ -55,17 +55,12 @@ import { ChannelRecordsRepository } from "../../db/repositories/channel-records.
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
 import { remoteMcpOffered, kindOffered } from "../kinds-on-trial.js";
-import { offersKind } from "../../connections/offered-kinds.js";
+import { isUnlisted, offersKind } from "../offered-kinds.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
 import type { ChatSettingField, ChatSettings } from "@rome-os/app-runtime";
-import {
-  UNDECLARED_CHAT_RULES,
-  asChatSettings,
-  effectiveChatRules,
-  offeredChatRules,
-} from "../../chat-settings/rules.js";
+import { asChatSettings, effectiveChatRules, offeredChatRules } from "../../chat-settings/rules.js";
 
 /** What a connection lets Rome do, by capability. A connection watches
  *  nothing itself: the Concierge's list overlays what a provider watches. */
@@ -249,14 +244,15 @@ function accountView(
 
 /** The chat rules a kind offers, or none for a kind that has no chats. */
 function chatRulesOfKind(descriptor: ConnectionDescriptor | null): ChatSettingField[] {
-  return descriptor?.capabilities.messaging ? offeredChatRules(descriptor.chatRules) : [];
+  const messaging = descriptor?.capabilities.messaging;
+  return messaging ? offeredChatRules(messaging.chatRules) : [];
 }
 
 /** What a kind's group chats run on where nobody set a value, or null for a
  *  kind that has no chats. */
 function chatRuleDefaultsOfKind(descriptor: ConnectionDescriptor | null): ChatSettings | null {
-  if (!descriptor?.capabilities.messaging) return null;
-  return asChatSettings(effectiveChatRules(descriptor.chatRules ?? UNDECLARED_CHAT_RULES, {}));
+  const messaging = descriptor?.capabilities.messaging;
+  return messaging ? asChatSettings(effectiveChatRules(messaging.chatRules, {})) : null;
 }
 
 function buildConnectionView(
@@ -268,7 +264,7 @@ function buildConnectionView(
   agent: string | null,
 ): ConnectionViewBase {
   const revive = registry.getDescriptor(conn.connectionKind)?.reviveProfile;
-  const link = registry.getDescriptor(conn.connectionKind)?.link ?? null;
+  const link = accountLinkOf(registry)(conn.connectionKind);
   const account = accountView(registry.getDescriptor(conn.connectionKind), record);
   const grants = conn.auth.grants();
   const descriptor = registry.getDescriptor(conn.connectionKind);
@@ -362,6 +358,7 @@ async function serializeConnection(
  *  unauthorized, every declared capability needs-auth — without writing a row:
  *  minting stays in the connect setup. */
 function placeholderView(
+  registry: ConnectionRegistry,
   connectionKind: string,
   descriptor: ConnectionDescriptor,
   setupOf: SetupLookup,
@@ -394,7 +391,7 @@ function placeholderView(
     channel: null,
     platform: null,
     account: null,
-    link: descriptor.link ?? null,
+    link: accountLinkOf(registry)(connectionKind),
     chatRules: chatRulesOfKind(descriptor),
     chatRuleDefaults: chatRuleDefaultsOfKind(descriptor),
   };
@@ -418,7 +415,7 @@ async function placeholderViews(
     .filter((_, index) => offered[index])
     .map((connectionKind) => {
       const descriptor = registry.getDescriptor(connectionKind);
-      return descriptor ? placeholderView(connectionKind, descriptor, setupOf) : null;
+      return descriptor ? placeholderView(registry, connectionKind, descriptor, setupOf) : null;
     })
     .filter((view): view is ConnectionViewBase => view !== null);
 }
@@ -584,7 +581,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
           return addsByUrl && has && !added.open;
         },
         finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
-      }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
+      }).filter((entry) => !isUnlisted(entry.kind)),
       ...(await otherKinds).flat(),
     ];
     // What each kind does is written here, in the reader's language, so no

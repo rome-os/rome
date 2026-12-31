@@ -509,10 +509,9 @@ export class SetupManager {
   }
 }
 
-/** The account a grant reaches when the account that gave the access is that
- *  same account, as for a signed-in user session, or null for a bot or an
- *  app, whose account is not the one that connected it. */
+/** The account a grant reaches when it is the person's own, as for a signed-in
+ *  user session, or null for one made for Rome, such as a bot. */
 function ownAccountOf(descriptor: ConnectionDescriptor | null, grant: SetupGrant): string | null {
-  const reached = grant.profile ? descriptor?.accountIdOf?.(grant.profile) : null;
-  return reached && reached === grant.connectedBy?.id ? reached : null;
+  if (descriptor?.capabilities.messaging?.whose !== "person" || !grant.profile) return null;
+  return descriptor.accountIdOf?.(grant.profile) || null;
 }
