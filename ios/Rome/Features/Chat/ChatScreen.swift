@@ -19,8 +19,8 @@ struct ChatScreen: View {
     @State private var transcriptScroll = TranscriptScroll()
     @State private var composerFocused = false
     @State private var attachments = ComposerAttachments()
-    /// Settings from the header's "…", while its sheet is up.
-    @State private var settings: ChatSettingsRequest?
+    /// The chat's working folders, while their list is up.
+    @State private var showsFolders = false
     /// Taps on the header's phone, which the composer answers.
     @State private var callRequests = 0
 
@@ -49,10 +49,7 @@ struct ChatScreen: View {
                     // The keyboard would stay up over the drawer.
                     composerFocused = false
                     shell.toggleNavigation.run(())
-                }, onAgent: { [shell] tab in shell.openAgent.run(tab) }, onSettings: {
-                    composerFocused = false
-                    settings = ChatSettingsRequest(chatId: store.sessionId, main: true)
-                }, onCall: { callRequests += 1 })
+                }, onAgent: { [shell] tab in shell.openAgent.run(tab) }, onCall: { callRequests += 1 })
                 ChatBanners(workspace: workspace, store: store)
             }
             // Rows fade out under the status bar and the header. The list is
@@ -61,9 +58,7 @@ struct ChatScreen: View {
         }
         // Reply brings the keyboard up.
         .onChange(of: store.replies) { composerFocused = true }
-        .sheet(item: $settings) { asked in
-            ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, main: asked.main)
-        }
+        .sheet(isPresented: $showsFolders) { WorkingFoldersSheet(workspace: workspace, folders: store.folders) }
         .askRomeCard(store)
         .pageBackground()
         // The task links in its messages draw the task chats' live status.
@@ -105,7 +100,10 @@ struct ChatScreen: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     CommentChips(store: store)
-                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, model: ChatModel(options: workspace.modelOptions, store: store), voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, hasComments: !store.comments.isEmpty, voiceWords: store, call: workspace.voiceConversation, callRequests: callRequests) {
+                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, model: ChatModel(options: workspace.modelOptions, store: store), folders: store.folders, onFolders: {
+                        composerFocused = false
+                        showsFolders = true
+                    }, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, hasComments: !store.comments.isEmpty, voiceWords: store, call: workspace.voiceConversation, callRequests: callRequests) {
                         // A photo still being made small would land in the next message.
                         guard !attachments.isPreparing else { return }
                         if store.send(draft, images: attachments.images, fromComposer: true, reply: store.composerReply, comments: store.comments) {
@@ -226,8 +224,6 @@ private struct ChatHeaderBar: View {
     let store: TranscriptStore
     let onMenu: () -> Void
     let onAgent: (AgentTab?) -> Void
-    /// The main Chat's Settings: its working folders and instructions.
-    let onSettings: () -> Void
     /// Starts a voice conversation in the chat.
     let onCall: () -> Void
     @Environment(AppModel.self) private var model
@@ -238,9 +234,8 @@ private struct ChatHeaderBar: View {
     }
 
     var body: some View {
-        // The main Chat has Settings and Share: no Pin, Archive or Delete.
-        // Settings wait for the chat, as everything in it does.
-        ChatHeader(name: workspace.agentDisplayName, activity: workspace.mainChatActivity, announces: model.visibleChat == conciergeChatID, onMenu: onMenu, onAgent: onAgent, zoomSource: AgentZoom.source(conciergeChatID), onCloseThread: store.threadFocus == nil ? nil : { store.closeThread() }, onSettings: workspace.conciergeState == .ready ? onSettings : nil, onCall: offersCall ? onCall : nil, call: workspace.voiceConversation(in: store.sessionId))
+        // The main Chat has Share: no Pin, Archive or Delete.
+        ChatHeader(name: workspace.agentDisplayName, activity: workspace.mainChatActivity, announces: model.visibleChat == conciergeChatID, onMenu: onMenu, onAgent: onAgent, zoomSource: AgentZoom.source(conciergeChatID), onCloseThread: store.threadFocus == nil ? nil : { store.closeThread() }, onCall: offersCall ? onCall : nil, call: workspace.voiceConversation(in: store.sessionId))
             .shareModeHeader(store.share)
     }
 }
@@ -491,10 +486,7 @@ struct ChatHeader: View {
     /// The avatar the Agent page zooms out of.
     var zoomSource: String? = nil
     var onCloseThread: (() -> Void)? = nil
-    /// The chat's options in the "…" menu: Settings in the main Chat and a
-    /// topic chat, the rest in a topic chat only.
-    /// Settings: the chat's working folders and instructions, and a topic chat's name.
-    var onSettings: (() -> Void)? = nil
+    /// The chat's options in the "…" menu, in a topic chat only.
     /// Whether the topic chat is pinned, for Pin or Unpin.
     var pinned = false
     /// Pin (true) or unpin (false) a topic chat.
@@ -514,7 +506,7 @@ struct ChatHeader: View {
     /// phone's.
     var call: VoiceConversationController? = nil
     /// A topic chat before its first message: the right holds the phone alone,
-    /// since it has no tasks, outputs, settings or anything to share until the chat
+    /// since it has no tasks, outputs or anything to share until the chat
     /// exists.
     var blank = false
     /// An app chat's app icon, cut round inside the avatar in place of the
@@ -645,7 +637,7 @@ struct ChatHeader: View {
                     Color.clear.frame(width: sideWidth, height: 44)
                 }
             } else {
-            ChatHeaderButtons(title: menuTitle ?? "", phone: phone, onAgent: onAgent, onSettings: onSettings, pinned: pinned, onPin: onPin, onRename: onRename, savingName: savingName, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
+            ChatHeaderButtons(title: menuTitle ?? "", phone: phone, onAgent: onAgent, pinned: pinned, onPin: onPin, onRename: onRename, savingName: savingName, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
             }
         }
         .padding(.horizontal, 12)
@@ -951,8 +943,7 @@ enum MenuTitle {
 /// can start (`VoiceConversationOffer`), and End takes its place while one is
 /// folded; a blank topic chat has it alone (`ChatHeader.blank`). "…" holds the
 /// Agent page's tabs (Tasks and Outputs), then what is done to the chat: a
-/// topic chat's Settings, Pin or Unpin and Rename, then Share, then Archive
-/// and Delete. An archived topic chat has Share, Unarchive and Delete. The
+/// topic chat's Pin or Unpin and Rename, then Share, then Archive and Delete. An archived topic chat has Share, Unarchive and Delete. The
 /// main Chat is only shared. Every link is listed in Settings, never here.
 /// Each button keeps a 44 pt target; the targets overlap so the icons sit as
 /// close as iOS's own paired toolbar buttons.
@@ -964,8 +955,6 @@ struct ChatHeaderButtons: View {
     /// nil shows no phone.
     var phone: HeaderPhone? = nil
     let onAgent: (AgentTab?) -> Void
-    /// The chat's Settings: its working folders, and a topic chat's name.
-    var onSettings: (() -> Void)? = nil
     var pinned = false
     var onPin: ((Bool) -> Void)? = nil
     var onRename: (() -> Void)? = nil
@@ -996,9 +985,6 @@ struct ChatHeaderButtons: View {
                     if !title.isEmpty { Text(verbatim: MenuTitle.oneLine(title)) }
                 }
                 Section {
-                    if let onSettings {
-                        Button(action: onSettings) { Label("Settings", systemImage: "gearshape") }
-                    }
                     if let onPin {
                         TopicPinButton(pinned: pinned) { onPin(!pinned) }
                     }

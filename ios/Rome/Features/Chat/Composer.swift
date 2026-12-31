@@ -20,6 +20,11 @@ struct Composer: View {
     /// The chat's model, which the open field names and changes; nil where it
     /// picks none: a task chat, and a new chat before its first message.
     var model: ChatModel? = nil
+    /// The chat's working folders, which the + menu names; nil leaves them
+    /// out: a task chat, and a new chat, whose blank page shows them.
+    var folders: ChatFolders? = nil
+    /// Opens the list of working folders.
+    var onFolders: () -> Void = {}
     /// The instance's voice input; nil (demo data, previews) shows no control.
     var voiceInput: VoiceInputService? = nil
     /// The chat this field writes in, so voice input stopped by leaving it
@@ -235,6 +240,8 @@ struct Composer: View {
         .onChange(of: text) { choosingModel = false }
         .onChange(of: onScreen) { choosingModel = false }
         .onChange(of: callRequests) { requestConversation() }
+        // Read as the chat shows, so the + menu names them as it opens.
+        .task(id: onScreen ? folders?.chatId : nil) { if onScreen { await folders?.read() } }
         .sensoryFeedback(.selection, trigger: model?.store.pickingModel) { _, picking in picking != nil }
     }
 
@@ -796,28 +803,43 @@ struct Composer: View {
 
     private func plusMenu(_ attachments: ComposerAttachments) -> some View {
         Menu {
-            Button {
-                takingPhoto = true
-            } label: {
-                Label("Take photo", systemImage: "camera")
-            }
-            .disabled(attachments.isFull || !UIImagePickerController.isSourceTypeAvailable(.camera))
-            Button {
-                #if DEBUG
-                if let photo = Self.libraryStandIn {
-                    Task { await attachments.add(data: [photo]) }
-                    return
+            Section {
+                Button {
+                    takingPhoto = true
+                } label: {
+                    Label("Take photo", systemImage: "camera")
                 }
-                #endif
-                choosingPhotos = true
-            } label: {
-                Label("Choose from library", systemImage: "photo.on.rectangle")
+                .disabled(attachments.isFull || !UIImagePickerController.isSourceTypeAvailable(.camera))
+                Button {
+                    #if DEBUG
+                    if let photo = Self.libraryStandIn {
+                        Task { await attachments.add(data: [photo]) }
+                        return
+                    }
+                    #endif
+                    choosingPhotos = true
+                } label: {
+                    Label("Choose from library", systemImage: "photo.on.rectangle")
+                }
+                .disabled(attachments.isFull)
+                Button {
+                    choosingFiles = true
+                } label: {
+                    Label("Choose files", systemImage: "doc")
+                }
             }
-            .disabled(attachments.isFull)
-            Button {
-                choosingFiles = true
-            } label: {
-                Label("Choose files", systemImage: "folder")
+            // Apart: they are the chat's, not added to the message.
+            if let folders {
+                Section {
+                    let summary = WorkingFolderCopy.summary(folders.folders)
+                    Button(action: onFolders) {
+                        Text("Working folders")
+                        if let summary { Text(verbatim: summary) }
+                        Image(systemName: "folder")
+                    }
+                    // iOS 26 reads the title alone.
+                    .accessibilityLabel(Text("Working folders") + Text(verbatim: summary.map { ", \($0)" } ?? ""))
+                }
             }
         } label: {
             Image(systemName: "plus")
@@ -826,9 +848,12 @@ struct Composer: View {
                 .frame(width: 36, height: 36)
                 .contentShape(Circle())
         }
+        // The folders stay last where the menu opens upward too.
+        .menuOrder(.fixed)
         // The camera would cover the voice controls while they listen.
         .disabled(voice.active)
-        .accessibilityLabel("Add photos or files")
+        .accessibilityLabel(folders == nil ? Text("Add photos or files") : Text("Add photos or files, working folders"))
+        .accessibilityIdentifier("composer-plus")
     }
 
     #if DEBUG

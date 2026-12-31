@@ -175,14 +175,22 @@ final class TranscriptStore {
 
     /// Share mode and the chat's share links.
     let share: ChatShareFlow
+    /// The chat's working folders.
+    let folders: ChatFolders
 
     init(sessionId: String, kind: Kind, backend: RomeBackend) {
         self.sessionId = sessionId
         self.kind = kind
         self.backend = backend
         share = ChatShareFlow(backend: backend)
+        folders = ChatFolders(chatId: sessionId, backend: backend)
         share.chat = self
         actions.store = self
+        folders.say = { [weak self] in self?.say($0) }
+        folders.queue = { [weak self] save in
+            self?.waiting.append(.folders(save))
+            self?.advance()
+        }
     }
 
     /// Answers given to cards, as stored.
@@ -726,6 +734,8 @@ final class TranscriptStore {
             // and in a task chat for its model and effort too: a new depth
             // comes with the turn it is for.
             refresh(readsTurns: false, readsChat: kind == .task)
+            // Rome may have changed them in the turn that ended.
+            if !isRunning { Task { await folders.readAgain() } }
         case .reaction(let id, let messageId, let reaction) where id == sessionId:
             if let index = messages.firstIndex(where: { $0.id == messageId }) {
                 messages[index].reaction = reaction
@@ -1090,7 +1100,12 @@ final class TranscriptStore {
                 refreshReadsChat = false
                 await reload(readsTurns: turns)
                 // Inside the loop, so a resync asked meanwhile is not lost.
-                if chat { await readChatSession() }
+                if chat {
+                    await readChatSession()
+                    // A change to them may have been missed with the rest. On
+                    // its own: a slow answer must not hold up the messages.
+                    Task { await folders.readAgain() }
+                }
             } while resyncAgain
             resyncWork = nil
         }
@@ -1768,14 +1783,17 @@ final class TranscriptStore {
         /// With an error, the message fails at once and offers Retry.
         case send((Error?) async -> Void)
         case pick(String)
+        /// Stores a change to the working folders, which a turn reads.
+        case folders(() async -> Bool)
     }
     @ObservationIgnored private var waiting: [Outgoing] = []
     @ObservationIgnored private var sendsOut = 0
-    @ObservationIgnored private var pickOut = false
+    @ObservationIgnored private var settingOut = false
 
-    /// Starts what can go: messages side by side, a pick on its own.
+    /// Starts what can go: messages side by side, a pick or a folder change on
+    /// its own.
     private func advance() {
-        while !pickOut, let next = waiting.first {
+        while !settingOut, let next = waiting.first {
             switch next {
             case .send(let send):
                 sendsOut += 1
@@ -1786,15 +1804,31 @@ final class TranscriptStore {
                 }
             case .pick(let selection):
                 guard sendsOut == 0 else { return }
-                pickOut = true
+                settingOut = true
                 Task {
                     await setModel(selection)
-                    pickOut = false
+                    settingOut = false
+                    advance()
+                }
+            case .folders(let save):
+                guard sendsOut == 0 else { return }
+                settingOut = true
+                Task {
+                    if await !save() { holdBackSends(CancellationError()) }
+                    settingOut = false
                     advance()
                 }
             }
             waiting.removeFirst()
         }
+    }
+
+    /// A setting could not be stored, which the chat said: no message behind it
+    /// goes with the one from before. They offer Retry instead.
+    private func holdBackSends(_ error: Error) {
+        let behind = waiting
+        waiting.removeAll { if case .send = $0 { true } else { false } }
+        for case .send(let send) in behind { Task { await send(error) } }
     }
 
     /// Sets the chat's model, or Auto. Of picks with no message between them,
@@ -1822,10 +1856,7 @@ final class TranscriptStore {
             // The messages sent on it do not go to the model from before. A
             // refused model is no refusal of theirs: they can go again.
             let refused = SendFailure(error).retryable ? error : CancellationError()
-            while case .send(let send)? = waiting.first {
-                waiting.removeFirst()
-                Task { await send(refused) }
-            }
+            holdBackSends(refused)
             // The server may have the pick even so.
             readsAfterPick = true
         }

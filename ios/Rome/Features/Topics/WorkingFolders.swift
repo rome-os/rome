@@ -2,8 +2,8 @@ import SwiftUI
 
 // A topic chat's working folders (docs/domains/chats.md#working-folder): the
 // projects or computer folders the Concierge starts the chat's tasks in.
-// A new topic chat picks them on its blank page; once the chat exists, its
-// Settings change them.
+// A new topic chat picks them on its blank page; once the chat exists, the
+// message field's + menu opens them (ChatFolders.swift).
 
 /// The working folders a new topic chat's blank page picked, per instance,
 /// kept on this phone until the first message starts the chat with them.
@@ -44,6 +44,16 @@ enum WorkingFolderCopy {
     static var add: String { String(localized: "Add working folder") }
     /// Where Rome's own projects are, the picker's first place.
     static var romeCloud: String { String(localized: "Rome Cloud") }
+
+    /// What the + menu says under Working folders: the first folder's name and
+    /// how many more there are, or None. nil until the list is read.
+    static func summary(_ folders: [WorkingFolder]?) -> String? {
+        guard let folders else { return nil }
+        guard let first = folders.first else { return String(localized: "None") }
+        let more = folders.count > 1 ? " +\(folders.count - 1)" : ""
+        // A system menu wraps a long line: the name is cut, never the count.
+        return MenuTitle.oneLine(first.name, width: MenuTitle.width - 30) + more
+    }
 
     /// What VoiceOver says for a folder's remove button.
     static func remove(_ folder: WorkingFolder) -> String {

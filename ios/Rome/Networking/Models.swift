@@ -1364,12 +1364,6 @@ struct ChatSettings: Codable, Equatable, Sendable {
     /// Whether the caller edits these settings, every one of them alike
     /// (docs/domains/chats.md#chat-settings). Absent from older instances.
     var canEdit: Bool? = nil
-    /// The owner's name, as All chats labels their chats, when the chat is
-    /// not the caller's own. Absent from older instances.
-    var owner: String? = nil
-    /// The chat keeps its name, as a chat on a connection keeps its
-    /// platform's. Absent from older instances.
-    var fixedName: Bool? = nil
 
     var editsAll: Bool { canEdit ?? true }
 }

@@ -94,12 +94,12 @@ final class ChatModelMenuTests: XCTestCase {
         keep("channel-message-menu")
         XCTAssertFalse(app.buttons["Share"].exists)
         copy.tap()
-        let settings = app.buttons["Settings"].firstMatch
+        let pin = app.buttons.matching(NSPredicate(format: "label IN %@", ["Pin", "Unpin"])).firstMatch
         for _ in 0..<3 {
             onScreen("More", in: app).tap()
-            if settings.waitForExistence(timeout: 10) { break }
+            if pin.waitForExistence(timeout: 10) { break }
         }
-        XCTAssertTrue(settings.exists, "the menu never opened:\n\(app.debugDescription)")
+        XCTAssertTrue(pin.exists, "the menu never opened:\n\(app.debugDescription)")
         keep("channel-menu")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == 'Model' OR label BEGINSWITH 'Model,'")).firstMatch.exists)
         XCTAssertFalse(app.buttons["Back to default"].exists)

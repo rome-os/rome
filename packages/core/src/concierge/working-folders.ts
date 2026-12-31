@@ -33,12 +33,12 @@ function sameFolder(a: WorkingFolder, b: WorkingFolder): boolean {
 
 /**
  * Checks `input`, a whole new list of working folders, and answers it as it is
- * stored. A project must be a folder under the projects root. A device folder
- * that `current` already holds stays as it is, so a device that is offline
- * does not block editing the rest of the list; a new one is checked as a new chat's device
- * folder is (the device is online, allows remote execution and lists it), and
- * stored with its real path. Throws with the reason for the first entry that
- * fails, naming it by its index.
+ * stored. A folder that `current` already holds stays as it is, so a deleted
+ * project or a device that is offline does not block editing the rest of the
+ * list. A new project must be a folder under the projects root. A new device
+ * folder is checked as a new chat's is (the device is online, allows remote
+ * execution and lists it), and stored with its real path. Throws with the
+ * reason for the first entry that fails, naming it by its index.
  */
 export async function checkWorkingFolders(
   input: unknown,
@@ -58,8 +58,12 @@ export async function checkWorkingFolders(
     if (!path) throw new Error(`${at}.path is required`);
     let folder: WorkingFolder;
     if (entry.kind === "project") {
-      projectPaths ??= await checks.projectPaths();
-      folder = { kind: "project", path: resolveAgentProjectPath(path, projectPaths) };
+      if (current.some((stored) => stored.kind === "project" && stored.path === path)) {
+        folder = { kind: "project", path };
+      } else {
+        projectPaths ??= await checks.projectPaths();
+        folder = { kind: "project", path: resolveAgentProjectPath(path, projectPaths) };
+      }
     } else if (entry.kind === "device") {
       const deviceId = typeof entry.deviceId === "string" ? entry.deviceId.trim() : "";
       if (!deviceId) throw new Error(`${at}.deviceId is required`);
