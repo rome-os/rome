@@ -288,6 +288,34 @@ describe("ConciergeQuickBar", () => {
       expect(screen.getByText("Use metric units always")).toBeTruthy();
     });
 
+    it("keeps a saved memory over a folder change that answers after it", async () => {
+      const user = userEvent.setup();
+      show();
+      const layer = await openFolders(user);
+      let late = (_settings: ConciergeChatSettings) => {};
+      rs.mocked(updateChatSettings).mockReturnValueOnce(
+        new Promise((resolve) => {
+          late = resolve;
+        }),
+      );
+      await user.click(within(layer).getAllByRole("button", { name: /^Remove/ })[0] as HTMLElement);
+      await openMemory(user);
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      await user.type(await editor(), " always");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText("Use metric units always")).toBeTruthy();
+      // No later read puts it right.
+      rs.mocked(getChatSettings).mockReturnValue(new Promise(() => {}));
+      late(settings({ workingFolders: [{ kind: "project", path: "garden" }] }));
+      await screen.findByRole("button", { name: "Working folders: garden" });
+      await waitFor(() =>
+        expect(
+          client.getQueryData<ConciergeChatSettings>(["chat-settings", "topic-1"])?.workingFolders,
+        ).toHaveLength(1),
+      );
+      expect(screen.getByText("Use metric units always")).toBeTruthy();
+    });
+
     it("edits the file as it is when Edit is pressed, and keeps its title line", async () => {
       const user = userEvent.setup();
       holds("# Kyoto trip\n\nOld");

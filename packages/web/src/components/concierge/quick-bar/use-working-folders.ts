@@ -71,7 +71,11 @@ export function useWorkingFolders({
   const queryClient = useQueryClient();
   const queryKey = chatSettingsKey(chatId);
   const { data: settings, isError, refetch } = useChatSettings(chatId);
-  const show = (answer: ConciergeChatSettings) => queryClient.setQueryData(queryKey, answer);
+  // Only the folders are taken: the answer's memory may be from before a save made meanwhile.
+  const show = (answer: ConciergeChatSettings) =>
+    queryClient.setQueryData<ConciergeChatSettings>(queryKey, (current) =>
+      current ? { ...current, workingFolders: answer.workingFolders } : answer,
+    );
   // Edits not stored yet. The list shows them made on the stored one, so each
   // is one addition or removal that keeps what someone else changed.
   const [edits, setEdits] = useState<FolderEdit[]>([]);
