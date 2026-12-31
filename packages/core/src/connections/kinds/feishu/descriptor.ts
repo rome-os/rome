@@ -527,8 +527,6 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
     // Finished on the dashboard: its setup asks how to connect, then shows a QR code or asks for the app's id and secret.
     finishesOn: "web",
     reviveProfile: (record) => reviveFeishuProfile(record),
-    // A mention shows the bot's name; the handle is the application id.
-    mentionedBy: "displayName",
     // Every app Rome creates is named "Rome", so the name alone does not tell two apart.
     accountText: (record) => {
       const { appId, botName } = feishuGrantProfileSchema.parse(record);
@@ -564,7 +562,13 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
           };
           const adapter = new FeishuAdapter(config, createChannel);
 
+          const { botName } = kit.profile;
+
           return {
+            status: {
+              // The handle is the application id, which no mention shows.
+              mentionedAs: () => (typeof botName === "string" ? botName : null),
+            },
             working: {
               show: (_chatId, messageId) =>
                 promised(() => adapter.addProcessingReaction(messageId)).pipe(

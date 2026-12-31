@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { describe, expect, it } from "@rstest/core";
 import { fakeKit, runSetup, driven } from "../../test-fixtures.js";
 import type { SetupInteraction } from "../../setup/types.js";
+import type { ProfileRecord } from "../../types.js";
 import { Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import type { LineApi, LineCredentials } from "./api.js";
@@ -293,11 +294,25 @@ describe("the LINE talker", () => {
 });
 
 describe("what a LINE account's page shows besides its status", () => {
-  const descriptor = createLineDescriptor({ webhookUrl: async () => null });
+  const statusOf = (profile: ProfileRecord) =>
+    createLineDescriptor({
+      webhookUrl: async () => null,
+      apiOf: fakeApi,
+    }).capabilities.messaging!.createClient(
+      {
+        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+        expiresAt: "never",
+      },
+      fakeKit({ profile }).kit,
+    ).status;
   const profile = { botUserId: "Ubot", basicId: "@rome", displayName: "Rome" };
 
   it("names the settings Rome cannot read, each with its page of the Manager", () => {
-    expect(descriptor.settingsToCheck?.(profile).map(({ page, url }) => ({ page, url }))).toEqual([
+    expect(
+      statusOf(profile)
+        ?.settingsToCheck?.()
+        .map(({ page, url }) => ({ page, url })),
+    ).toEqual([
       {
         page: "Response settings",
         url: "https://manager.line.biz/account/@rome/setting/response",
@@ -307,7 +322,7 @@ describe("what a LINE account's page shows besides its status", () => {
   });
 
   it("gives the add-friend link with its QR code, from the stored profile alone", () => {
-    expect(descriptor.chatLinkOf?.(profile)).toEqual({
+    expect(statusOf(profile)?.chatLink?.()).toEqual({
       url: "https://line.me/R/ti/p/@rome",
       qr: expect.stringMatching(/^data:image\/svg\+xml;base64,/),
     });
@@ -328,8 +343,8 @@ describe("what a LINE account's page shows besides its status", () => {
   });
 
   it("gives no link for a profile that no longer parses, and links the Manager's home", () => {
-    expect(descriptor.chatLinkOf?.({ basicId: 1 })).toBeNull();
-    expect(descriptor.settingsToCheck?.({ basicId: 1 })[0]?.url).toBe("https://manager.line.biz/");
+    expect(statusOf({ basicId: 1 })?.chatLink?.()).toBeNull();
+    expect(statusOf({ basicId: 1 })?.settingsToCheck?.()[0]?.url).toBe("https://manager.line.biz/");
   });
 });
 
