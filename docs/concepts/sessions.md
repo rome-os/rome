@@ -115,6 +115,22 @@ Context compaction is the provider replacing the older part of a session's threa
 - The summary may drop what the thread read before, so the turn after a compaction sends the headers and the device folder's rules file again, even when the compacting turn failed.
 - Rome logs each compaction, a [forked turn](#forked-turns)'s included, as `provider_session.compacted`, with the session, agent, turn, provider and model, and the context before and after it in tokens. Claude Code reports both sizes. Codex reports the size after with its next model request, so a compaction that no request follows in its turn logs only the size before. The turn's `model.turn` span counts its compactions in `context_compactions`.
 
+### Idle compaction
+
+Idle compaction is Rome asking the provider to compact the thread of a task chat that nobody has used for a while, shortly before the provider drops the thread's prompt cache. The next turn of a cold chat writes its whole context to the cache again, at many times the price of reading it. Compacting while the cache still holds costs one cached read and a summary, and the next turn then writes only the short thread.
+
+**Contracts:**
+
+- It applies to a thread of at least 200,000 tokens, in a chat a Concierge task runs in. A Concierge chat is [renewed](#renewal) instead, and every other session is left as it is.
+- It starts 6 minutes before the cache goes, counted from the end of the chat's last turn, and never in the last minute. One runs at a time. An idle stretch gets one try, whether or not it works.
+- The provider says how long the cache holds. On Claude, Rome reads from each response which cache Claude Code wrote. A one-hour cache compacts after 54 minutes, and a five-minute one never does. On Codex it follows the login. A ChatGPT subscription counts as one hour, so its threads compact after 54 minutes. An API credential and Rome credits count as OpenAI's documented minimum of 30 minutes, so theirs compact after 24 minutes.
+- OpenAI documents no cache lifetime for a ChatGPT login. The hour is measured, on `gpt-6` models in late 2026: about 9 in 10 requests still read the cache 30 to 60 minutes after the last one, about 6 in 10 after one to two hours, and almost none after six. A thread that lost its cache early costs one uncached read to compact.
+- The session opens as it last did, so the compaction reads the same cached prompt and tools. Rome skips it when an approval holds the session, or when the chat would now open on another provider, model, login or thread.
+- It is not a turn. The chat shows nothing, no one is notified, and the session's last activity stays the last turn's. A message, or any other turn or forked turn, stops it and runs at once. The thread then keeps its full history.
+- On Claude, Rome asks the summary to keep the last reply, its open questions and exact names word for word. Codex takes no instruction.
+- Rome logs it as `provider_session.compacted` like any other, and a failure as `provider_session.idle_compaction_failed`. Its tokens count in the model metrics on Codex. Claude Code reports none for a compaction it was asked for, so there they are missing.
+- Rome keeps which chats are due in memory. A restart forgets them, so a chat idle across one is not compacted.
+
 ## Session in use
 
 A session is in use from the moment a caller acquires it, by opening or resuming it, until it submits a turn, or lets it go without one, as on an error before its turn. A submitted turn is admitted from its submit until it ends, whatever submitted it: a message, a backend action or a wake-up, at any priority. Forked turns keep the session in use too.
@@ -122,6 +138,7 @@ A session is in use from the moment a caller acquires it, by opening or resuming
 **Contracts:**
 
 - A session is replaced only by a [renewal](#renewal) when it is opened cold, so a session in use is never replaced.
+- An [idle compaction](#idle-compaction) keeps the session in use while it runs, and gives way to the first turn that comes.
 - Only the idle sweeper closes a session from outside, and only one with no caller holding it, no turn admitted or running, and its last turn's cleanup finished. Shutdown closes every session, since the process ends.
 - A caller that acquired a session and has not submitted yet keeps it from being closed.
 - A session whose close has begun is never handed to a caller: the next open waits for that close to finish and opens cold. An open that finishes after a shutdown reaches no turn.

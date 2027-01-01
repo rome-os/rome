@@ -903,6 +903,87 @@ describe("CodexAppServerProvider", () => {
     ]);
   });
 
+  /** A resumed thread whose compaction runs until `end`, or an interrupt, ends it. */
+  async function compactingSession() {
+    const at = { threadId: "thread-compact", turnId: "turn-compact" };
+    const end = (status: string) =>
+      captured.onNotification!("turn/completed", {
+        threadId: at.threadId,
+        turn: { id: at.turnId, status },
+      });
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/resume") return { thread: { id: "thread-compact" } };
+      if (method === "thread/compact/start") {
+        captured.onNotification!("turn/started", {
+          threadId: at.threadId,
+          turn: { id: at.turnId },
+        });
+      }
+      if (method === "turn/interrupt") end("interrupted");
+      return {};
+    });
+    const session = await new CodexAppServerProvider().openSession(
+      buildParams({ thread: { kind: "resume", modelThreadId: "thread-compact" } }),
+    );
+    const collected = collectUntilTerminal(session);
+    await session.compact?.();
+    await expect
+      .poll(() => requestMock.mock.calls.map(([method]) => method))
+      .toContain("thread/compact/start");
+    return { at, collected, end, session };
+  }
+
+  it("compacts a thread on request, with what the compaction used and no context size", async () => {
+    const { at, collected, end, session } = await compactingSession();
+    captured.onNotification!("thread/tokenUsage/updated", {
+      ...at,
+      tokenUsage: usage({ inputTokens: 250_000, outputTokens: 3_000 }),
+    });
+    captured.onNotification!("item/completed", {
+      item: { type: "contextCompaction", id: "compact-1" },
+      ...at,
+    });
+    end("completed");
+    const messages = await collected;
+    await session.close();
+
+    expect(
+      requestMock.mock.calls.find(([method]) => method === "thread/compact/start")?.[1],
+    ).toEqual({ threadId: "thread-compact" });
+    expect(messages.slice(-2)).toEqual([
+      { type: "model_context_compacted", beforeTokens: 250_000 },
+      expect.objectContaining({ type: "result" }),
+    ]);
+    const { accounting } = messages.at(-1) as {
+      accounting?: { context?: unknown; usage?: { outputTokens?: number } };
+    };
+    expect(accounting?.context).toBeUndefined();
+    expect(accounting?.usage?.outputTokens).toBe(3_000);
+  });
+
+  it("stops a compaction it is told to interrupt", async () => {
+    const { collected, session } = await compactingSession();
+    await session.interrupt("a turn came");
+    const messages = await collected;
+    await session.close();
+
+    expect(messages.map((message) => message.type)).toEqual(["model_turn_started", "result"]);
+  });
+
+  it.each([
+    ["subscription", 60],
+    ["api_credential", 30],
+    ["rome_credits", 30],
+    [undefined, undefined],
+  ] as const)("says a prompt cache on login %s lasts %s minutes", async (login, minutes) => {
+    requestMock.mockResolvedValue({ thread: { id: "thread-cache" } });
+    const session = await new CodexAppServerProvider({ loginKind: () => login }).openSession(
+      buildParams(),
+    );
+    expect(session.promptCacheMinutes).toBe(minutes);
+    await session.close();
+  });
+
   it("compacts a thread at the limit Rome sets for its login, and leaves Codex's own when it sets none", async () => {
     const compaction = { subscription: 400_000, apiPriced: 250_000 };
     let loginKind: ModelLoginKind | undefined = "subscription";

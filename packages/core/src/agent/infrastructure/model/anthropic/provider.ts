@@ -745,6 +745,9 @@ export class AnthropicProvider implements ModelProvider {
     // account, so the rest of a long turn's work is not refused meanwhile.
     let turnSentAt: number | undefined;
     let answerTold = false;
+    // Claude Code picks the cache lifetime itself, an hour or five minutes,
+    // by login and plan, and only a response's usage says which it was.
+    let writesHourCache = false;
 
     // Translate the SDK's lifetime stream into AgentMessages. Runs once for
     // the whole session; turn boundaries live one layer up (AgentSession §6).
@@ -892,6 +895,9 @@ export class AnthropicProvider implements ModelProvider {
               account?.servedTurn?.(turnSentAt);
             }
             if (message.parent_tool_use_id === null) {
+              const written = message.message.usage?.cache_creation;
+              if (written?.ephemeral_1h_input_tokens) writesHourCache = true;
+              else if (written?.ephemeral_5m_input_tokens) writesHourCache = false;
               // The latest top-level message decides, so an error the SDK
               // recovered from does not describe a later failure.
               providerError = message.error;
@@ -1253,6 +1259,9 @@ export class AnthropicProvider implements ModelProvider {
       },
       get modelThreadId(): string | undefined {
         return establishedThreadId;
+      },
+      get promptCacheMinutes(): number | undefined {
+        return writesHourCache ? 60 : undefined;
       },
       events,
       async sendUserInput(input: ModelUserInput): Promise<void> {

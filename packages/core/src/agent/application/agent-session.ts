@@ -41,6 +41,7 @@ import {
   type RenewalHandoffs,
   replayTokens,
 } from "../domain/session-handoff.js";
+import { IDLE_COMPACTION_TIMEOUT_MS, idleCompactionWindow } from "./idle-compaction.js";
 import { writeRenewalHandoff } from "./session-handoff.js";
 import type { PromptFacts } from "../domain/prompt-facts.js";
 import { type AgentLog } from "../domain/agent-log.js";
@@ -517,6 +518,12 @@ interface ManagerDeps {
    */
   heldMidTurn?: (sessionId: string) => Promise<boolean>;
   /**
+   * Whether a chat's thread is compacted while the chat is idle, before its
+   * provider drops the prompt cache (docs/concepts/sessions.md#idle-compaction).
+   * Absent, none is.
+   */
+  compactsWhenIdle?: (chatId: string) => Promise<boolean>;
+  /**
    * The header blocks an input may open with, by element name, that a thread
    * reads only when they changed since its last input. Absent, every input
    * keeps its headers.
@@ -656,6 +663,15 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
     agentName: requireAgent(deps.agentLoader, key.agentName).name,
   });
 
+  // The closed sessions whose thread is worth compacting before its prompt
+  // cache goes, by key, each with when that may start. In memory: a restart
+  // forgets them, and their next turn writes the whole context once more.
+  const idleSessions = new Map<
+    string,
+    { session: AgentSessionImpl; from: number; until: number }
+  >();
+  let compactingIdle = false;
+
   let sweeperTimer: ReturnType<typeof setInterval> | null = null;
   let shutDown = false;
   if (keepAlive) {
@@ -673,6 +689,7 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
               });
             }
           }
+          void compactIdleSessions();
         },
         Math.min(60_000, idleTtlMs),
       ).unref?.() ?? null;
@@ -694,6 +711,16 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
     // A late close must not evict a newer live session under the same key.
     if (sessions.get(k) !== sess) return;
     sessions.delete(k);
+    // A session no turn ran in leaves the thread, and its cache, as they were.
+    if (!isSubagent && sess.chatId && sess.lastResultAt !== undefined) {
+      const window = idleCompactionWindow({
+        contextTokens: sess.contextTokens,
+        promptCacheMinutes: sess.promptCacheMinutes,
+        lastTurnAt: sess.lastResultAt,
+      });
+      if (window) idleSessions.set(k, { session: sess, ...window });
+      else idleSessions.delete(k);
+    }
     if (sess.owesDeviceRules) {
       if (deviceRulesOwed.size >= 1_000) deviceRulesOwed.clear();
       deviceRulesOwed.add(sess.sessionId);
@@ -998,6 +1025,55 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
     // there, so the turn says the chat's earlier messages are not in this one.
     if (redirected && resumed instanceof AgentSessionImpl) resumed.continuesElsewhere();
     return resumed;
+  };
+
+  /**
+   * Compacts the idle sessions that are due, one at a time. One that is open
+   * is in use or closes soon, and is looked at again on the next sweep. Each
+   * idle stretch gets one try.
+   */
+  const compactIdleSessions = async (): Promise<void> => {
+    if (compactingIdle || idleSessions.size === 0) return;
+    compactingIdle = true;
+    try {
+      for (const [k, { session, from, until }] of [...idleSessions]) {
+        const now = Date.now();
+        if (shutDown) return;
+        if (now < from) continue;
+        if (now < until && (sessions.has(k) || acquireLocks.has(k))) continue;
+        idleSessions.delete(k);
+        if (now >= until) continue;
+        await compactIdleSession(session).catch((err: unknown) =>
+          log.warn("provider_session.idle_compaction_failed", {
+            agentName: session.key.agentName,
+            sessionId: session.sessionId,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
+      }
+    } finally {
+      compactingIdle = false;
+    }
+  };
+
+  const compactIdleSession = async (closed: AgentSessionImpl): Promise<void> => {
+    if (!closed.chatId || !(await deps.compactsWhenIdle?.(closed.chatId))) return;
+    if (await deps.heldMidTurn?.(closed.sessionId)) return;
+    // Opening on another thread would start it, and may write a handoff to it.
+    if (!(await closed.reopensOnItsThread())) return;
+    // Opened as it last was: the same prompt and tools read the same cache.
+    const session = await acquire(closed.key, {
+      ...closed.opening,
+      resumeSessionId: closed.sessionId,
+    });
+    try {
+      // Another login reads another cache.
+      if (session instanceof AgentSessionImpl && session.loginKind === closed.loginKind) {
+        await session.compactIdleThread();
+      }
+    } finally {
+      session.release();
+    }
   };
 
   return {
@@ -2308,6 +2384,7 @@ async function openSession(
     kind: opts.isSubagent
       ? "subagent"
       : (init.kind ?? (init.threadContext ? "conversation" : "action")),
+    opening: withoutRenewal(init),
     selectionId,
     sessionPin,
     threadResumed,
@@ -2368,8 +2445,16 @@ async function openSession(
   return impl;
 }
 
+/** The opening with neither the session it named nor a reset: what opens the session again. */
+function withoutRenewal(init: OpenRequest): ResumeOpening {
+  const { resumeSessionId: _resumeSessionId, resetPolicy: _resetPolicy, ...opening } = init;
+  return opening;
+}
+
 interface ImplArgs {
   key: AgentSessionKey;
+  /** What the session opened with. */
+  opening: ResumeOpening;
   /** The environment the session's tools run with (SessionOpening.toolEnv). */
   toolEnv?: Record<string, string | undefined>;
   /** The facts the session's own turns hand the ports behind its tools. */
@@ -2767,6 +2852,11 @@ class AgentSessionImpl implements AgentSession {
   private toolCount: number;
   private subagentToolNames: Set<string>;
   private readonly turnMutex = new Mutex();
+  private readonly openedWith: ResumeOpening;
+  /** When the last turn that returned a result ended, in epoch ms. */
+  lastResultAt?: number;
+  /** The compaction between turns that runs now. */
+  private idleCompaction?: { id: string; stop(reason: string): void; ended(): void };
   private readonly inputs: AgentInputQueue = new AgentInputQueue(
     (input, options) => this.startTurn(input, options),
     () => this.steering(),
@@ -2828,6 +2918,7 @@ class AgentSessionImpl implements AgentSession {
     this.toolEnv = args.toolEnv ?? {};
     this.kind = args.kind;
     this.spanAttributes = args.spanAttributes ?? {};
+    this.openedWith = args.opening;
     this.selectionId = args.selectionId;
     this.sessionPin = args.sessionPin;
     this.threadFresh = !args.threadResumed;
@@ -2907,6 +2998,19 @@ class AgentSessionImpl implements AgentSession {
   /** The chat the session serves, when it serves one. */
   get chatId(): string | undefined {
     return this.threadContext?.romeSessionId;
+  }
+
+  /** What opens the session again as it is, with the model picked since. */
+  get opening(): ResumeOpening {
+    return { ...this.openedWith, selectionId: this.selectionId };
+  }
+
+  get promptCacheMinutes(): number | undefined {
+    return this.modelSession.promptCacheMinutes;
+  }
+
+  get loginKind(): ModelLoginKind | undefined {
+    return this.modelSession.loginKind;
   }
 
   /** The system prompt the session opened with. */
@@ -3198,12 +3302,114 @@ class AgentSessionImpl implements AgentSession {
     }
   }
 
+  /**
+   * Whether the closed session, opened again now, goes on in the thread it
+   * left: on the same provider, model and login, with no other session or
+   * thread in its place since.
+   */
+  async reopensOnItsThread(): Promise<boolean> {
+    const left = this.modelSession;
+    if (!left.modelThreadId || left.needsNewThread) return false;
+    const stored = await this.deps.sessionRepository.session(this.sessionId);
+    if (!stored || stored.supersededBy || stored.modelThreadId !== left.modelThreadId) return false;
+    const resolution = await this.deps.modelResolver.resolve({
+      ...this.modelRequest(),
+      unconfirmedLimit: "pass",
+    });
+    return (
+      resolution.modelProvider.id === left.providerId && resolution.model === this.sessionPin?.model
+    );
+  }
+
+  /**
+   * Compacts the thread between turns, so the chat's next turn writes a short
+   * context to the cache rather than the whole one. Not a turn: the chat shows
+   * nothing of it. A turn that comes stops it and runs at once, on the thread
+   * as it was.
+   */
+  async compactIdleThread(): Promise<void> {
+    await this.turnMutex.runExclusive(async () => {
+      const session = this.modelSession;
+      if (!session.compact || this.admitted > 0 || this.closing || this.status !== "idle") return;
+      const ended = new Promise<void>((resolve) => {
+        this.idleCompaction = {
+          id: uuidv7(),
+          ended: resolve,
+          stop: (reason) => void session.interrupt(reason).catch(() => undefined),
+        };
+      });
+      // What the thread read before may be gone, also when the compaction
+      // stops partway.
+      this.sentHeaders = new Map();
+      this.deviceRulesDropped = true;
+      const timeout = setTimeout(
+        () => this.idleCompaction?.stop("idle compaction timed out"),
+        IDLE_COMPACTION_TIMEOUT_MS,
+      );
+      timeout.unref?.();
+      try {
+        await session.compact();
+        await ended;
+      } finally {
+        clearTimeout(timeout);
+        this.idleCompaction = undefined;
+      }
+    });
+  }
+
+  /** An event of the compaction between turns `id`, which has no turn to go to. */
+  private async observeIdleCompaction(
+    event: ModelSessionEvent,
+    session: ModelSession,
+    compaction: { id: string; ended(): void },
+  ): Promise<void> {
+    if (event.type === "model_context_compacted") {
+      const beforeTokens = event.beforeTokens ?? this.lastContextTokens;
+      this.logCompaction(
+        beforeTokens === undefined ? event : { ...event, beforeTokens },
+        session,
+        this.sessionId,
+        compaction.id,
+      );
+      this.lastContextTokens = undefined;
+      return;
+    }
+    if (event.type !== "result" && event.type !== "error") return;
+    this.deps.turnUsage.modelTurnAccounted(event.accounting, this.attribution);
+    if (event.type === "error") {
+      this.log.warn("provider_session.idle_compaction_failed", {
+        agentName: this.key.agentName,
+        sessionId: this.sessionId,
+        error: event.error,
+      });
+    } else if (event.position) {
+      // A fork branches from the compacted thread when the provider names the place.
+      this.lastPosition = event.position;
+    }
+    // Unset by the compaction above, so one that did not happen keeps the size.
+    if (this.lastContextTokens === undefined) {
+      this.lastContextTokens = event.accounting?.context?.usedTokens;
+      this.session.recordCompaction(this.lastContextTokens ?? null);
+      await this.deps.sessionRepository.save(this.session).catch((err: unknown) =>
+        this.log.warn("failed to record the compacted context", {
+          sessionId: this.sessionId,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    }
+    compaction.ended();
+  }
+
   private async runEventsLoop(session: ModelSession): Promise<void> {
     let failure: string | undefined;
     try {
       this.deps.sessionTracing.enterSession(this.sessionId);
       for await (const event of session.events) {
         const sink = this.currentSink;
+        if (!sink && this.idleCompaction) {
+          await this.observeIdleCompaction(event, session, this.idleCompaction);
+          continue;
+        }
         if (!sink) {
           // No active turn — log and drop. Should not happen because
           // startTurn allocates the sink before sendUserInput.
@@ -3348,6 +3554,7 @@ class AgentSessionImpl implements AgentSession {
           // Persist the provider-native anchor first so an immediate click can
           // never fall back to (or race with) a later model-thread head.
           if (outbound.type === "result") {
+            this.lastResultAt = Date.now();
             const interrupted =
               turnStatus({ terminal: outbound, stoppedByRome: sink.lifecycleInterrupted }) ===
               "interrupted";
@@ -3399,6 +3606,7 @@ class AgentSessionImpl implements AgentSession {
       });
     } finally {
       if (this.replacingModelSession === session || this.modelSession !== session) return;
+      this.idleCompaction?.ended();
       const sink = this.currentSink;
       this.inputs.close();
       // The loop died on an error while nobody is closing the session: the
@@ -4096,6 +4304,7 @@ class AgentSessionImpl implements AgentSession {
       throw new Error(`AgentSession ${this.sessionId} is closed`);
     }
     this.activeForkedTurnCount++;
+    this.idleCompaction?.stop("a forked turn came");
     this.lastActiveAt = Date.now();
     // Forked turns bracket their stream like regular turns; the ids are
     // minted here because no startTurn is involved. No per-turn session_init
@@ -4573,6 +4782,7 @@ class AgentSessionImpl implements AgentSession {
     // Admitted from here until the turn ends, whatever its priority: the
     // session is in use while it waits for the turn lock.
     this.admitted += 1;
+    this.idleCompaction?.stop("a turn came");
 
     // Hand the turn off to the per-session FIFO turn mutex. Real work
     // (publishing session_init, sending user input, awaiting result) runs
@@ -5257,6 +5467,7 @@ class AgentSessionImpl implements AgentSession {
   async close(reason: "idle" | "shutdown" | "error" | "user"): Promise<void> {
     if (this.closingPromise) return await this.closingPromise;
     if (this.status === "closed") return;
+    this.idleCompaction?.stop(`session closed: ${reason}`);
     this.taskInputEpoch++;
     this.inputs.close();
     this.closingPromise = (async () => {

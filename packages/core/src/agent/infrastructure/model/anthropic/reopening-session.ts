@@ -14,6 +14,14 @@ import { claudeStoppedTurnResult } from "./stop.js";
 
 const log = createLogger("anthropic-reopening-session");
 
+/**
+ * Claude Code's own command, and what its summary must not paraphrase: the
+ * person may answer the last reply, or its numbered questions, hours later.
+ */
+const COMPACT_INPUT =
+  "/compact Keep the last reply to the user word for word, with every question, option and number " +
+  "in it that still waits for an answer. Keep exact names: files, branches, links and ids.";
+
 /** One Claude CLI process. `ended` once an interrupt or its stream has taken it down. */
 export interface ClaudeQuerySession extends ModelSession {
   readonly ended: boolean;
@@ -110,6 +118,19 @@ export function createReopeningSession(args: {
     if (closed || abandoned) throw new Error("ModelSession is closed");
   };
 
+  const sendUserInput = async (input: ModelUserInput): Promise<void> => {
+    assertOpen();
+    if (query.ended) await reopen();
+    turnOpen = true;
+    interrupted = false;
+    try {
+      await query.sendUserInput(input);
+    } catch (err) {
+      turnOpen = false;
+      throw err;
+    }
+  };
+
   return {
     providerId: args.first.providerId,
     get model(): string {
@@ -121,19 +142,12 @@ export function createReopeningSession(args: {
     get modelThreadId() {
       return query.modelThreadId;
     },
-    events,
-    async sendUserInput(input: ModelUserInput): Promise<void> {
-      assertOpen();
-      if (query.ended) await reopen();
-      turnOpen = true;
-      interrupted = false;
-      try {
-        await query.sendUserInput(input);
-      } catch (err) {
-        turnOpen = false;
-        throw err;
-      }
+    get promptCacheMinutes() {
+      return query.promptCacheMinutes;
     },
+    events,
+    sendUserInput,
+    compact: () => sendUserInput({ text: COMPACT_INPUT }),
     async steerUserInput(input: ModelUserInput): Promise<"accepted" | "deferred"> {
       assertOpen();
       if (query.ended) return "deferred";
