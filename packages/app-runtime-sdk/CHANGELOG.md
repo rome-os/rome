@@ -1,5 +1,30 @@
 # @rome-os/app-runtime
 
+## [0.12.0](https://github.com/rome-os/rome/compare/app-runtime-v0.11.10...app-runtime-v0.12.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **events:** search only events that services declare ([#4326](https://github.com/rome-os/rome/issues/4326))
+* **apps:** ctx.connections.invoke no longer deduplicates writes by requestId. A retried write may repeat its effect. The duplicate result and the request_id_conflict, request_in_progress and rate_limited codes are no longer returned.
+
+### Features
+
+* **apps:** call connections directly from the app broker ([#3899](https://github.com/rome-os/rome/issues/3899)) ([40343ba](https://github.com/rome-os/rome/commit/40343ba1a8b6224282642f881fee43b7405f0773))
+* **devices:** give agents each device tool as its own action ([#4092](https://github.com/rome-os/rome/issues/4092)) ([c0690c3](https://github.com/rome-os/rome/commit/c0690c361116249180027b705fb44d5974ffad25))
+* **events:** ask for one account's events in a catalog search ([#4230](https://github.com/rome-os/rome/issues/4230)) ([0ea439a](https://github.com/rome-os/rome/commit/0ea439a3cf89cd8e92d27982770482fa23b336cf))
+* **events:** name the connected accounts in event search results ([#4357](https://github.com/rome-os/rome/issues/4357)) ([62f8db6](https://github.com/rome-os/rome/commit/62f8db612b7ceab9fbeb0eb01f6867063d22bd80))
+* **events:** search only events that services declare ([#4326](https://github.com/rome-os/rome/issues/4326)) ([f759f1c](https://github.com/rome-os/rome/commit/f759f1c972a3f358602da6a4751f8ab6bbec42de))
+* **routines:** listen to a service's event by its source ([#4364](https://github.com/rome-os/rome/issues/4364)) ([a146929](https://github.com/rome-os/rome/commit/a1469291208b74312d681dce624c312c32f0ffb3))
+* **routines:** name the account an event routine listens to ([#4176](https://github.com/rome-os/rome/issues/4176)) ([08a083b](https://github.com/rome-os/rome/commit/08a083b41ff620d2d44377d3222a640ae05892ce))
+* **system:** show on the approval card which account sends ([#4205](https://github.com/rome-os/rome/issues/4205)) ([cf8ec61](https://github.com/rome-os/rome/commit/cf8ec6144ea14bb3aa9faf6c265d5fdde8ba1ea9))
+
+
+### Bug Fixes
+
+* **agents:** teach one way to wait for a service's event ([#4367](https://github.com/rome-os/rome/issues/4367)) ([822bc79](https://github.com/rome-os/rome/commit/822bc79dd474c36156d209aeef70c7f7f967435f))
+* **system:** keep messages to the guardian where they went after a connect ([#4227](https://github.com/rome-os/rome/issues/4227)) ([5bd7d76](https://github.com/rome-os/rome/commit/5bd7d7656cb4e594a29e5c0557c68aabe5a7abd3))
+
 ## [0.11.10](https://github.com/rome-os/rome/compare/app-runtime-v0.11.9...app-runtime-v0.11.10) (2026-12-05)
 
 
