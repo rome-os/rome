@@ -46,6 +46,7 @@ import { useFittedPlaceholder } from "./use-fitted-placeholder";
 import { useSlashSkill } from "./use-slash-skill";
 import { SkillCommandChip, type SkillSelection } from "./SkillCommandChip";
 import { SlashSkillMenu } from "./SlashSkillMenu";
+import { sentDeviceLinks } from "@rome/api-types/device-link";
 import { DeviceMentionMenu } from "./DeviceMentionMenu";
 import { DeviceBlocksLayer, useDeviceBlocks } from "./use-device-blocks";
 import { useDeviceMention } from "./use-device-mention";
@@ -260,7 +261,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         skillName?: string,
         comments?: DraftComment[],
       ): ChatComposerSnapshot => ({
-        text,
+        text: sentDeviceLinks(text),
         uploads,
         reasoningEffort,
         // A session keeps its project; the field is only read for a draft.

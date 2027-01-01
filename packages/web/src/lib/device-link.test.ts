@@ -3,6 +3,7 @@ import {
   deviceLink,
   deviceOfLink,
   plainDeviceLinks,
+  sentDeviceLinks,
   splitDeviceLinks,
 } from "@rome/api-types/device-link";
 import { findDeviceToken } from "@/components/chat/composer/use-device-mention";
@@ -34,6 +35,20 @@ describe("deviceLink", () => {
       "[@Ray's old Mac](#rome-device=a%20b)",
     );
     expect(deviceLink({ id: "a", name: "[]" })).toBe("[@Device](#rome-device=a)");
+  });
+});
+
+describe("sentDeviceLinks", () => {
+  const mac = "[@Mac](#rome-device=a)";
+  it("parts a device from a ! right before it, which would make it an image", () => {
+    expect(sentDeviceLinks(`Use this!${mac} and that!!${mac}`)).toBe(
+      `Use this! ${mac} and that!! ${mac}`,
+    );
+  });
+  it("leaves any other text as it is", () => {
+    for (const text of [`Use ${mac}!`, `Hi! ${mac}${mac}`, "![cat](cat.png)", "Hi!@Mac"]) {
+      expect(sentDeviceLinks(text)).toBe(text);
+    }
   });
 });
 

@@ -254,6 +254,17 @@ describe("ConciergeComposer", () => {
       expect(await sent()).toBe("把文件放到[@MacBook Pro](#rome-device=mac)");
     });
 
+    it("sends a device right after a ! as a link, not as an image", async () => {
+      const { box, sent } = open();
+      await userEvent.type(box, "Use @mac");
+      await screen.findByRole("listbox");
+      await userEvent.keyboard("{Enter}");
+      await userEvent.type(box, "!", { initialSelectionStart: 4, initialSelectionEnd: 4 });
+      expect(box.value.startsWith("Use !\u2003")).toBe(true);
+      await userEvent.keyboard("{Enter}");
+      expect(await sent()).toBe("Use ! [@MacBook Pro](#rome-device=mac)");
+    });
+
     it("filters by name and tells two devices with one name apart", async () => {
       const { box, drawn, sent } = open();
       await userEvent.type(box, "@pix");

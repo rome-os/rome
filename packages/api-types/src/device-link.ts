@@ -46,6 +46,11 @@ export function splitDeviceLinks(text: string): (string | LinkedDevice)[] {
   return parts;
 }
 
+/** `text` as it is sent. Markdown reads a `!` right before a link as an image, so a space parts them. */
+export function sentDeviceLinks(text: string): string {
+  return text.replace(/!(?=\[@[^[\]\n]+\]\(#rome-device=[^()\s]+\))/g, "! ");
+}
+
 /** `text` with each device link as `@name`: what a copy holds, and what pasted text becomes. */
 export function plainDeviceLinks(text: string): string {
   return splitDeviceLinks(text)
