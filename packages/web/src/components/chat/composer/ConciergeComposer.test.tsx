@@ -7,7 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import i18n from "@/i18n";
 import type { ChatComposerHandle, ChatComposerSnapshot } from "../ChatComposer";
 import { ConciergeComposer, type ConciergeComposerProps } from "./ConciergeComposer";
-import { PHONE_WIDE } from "@/lib/media-query";
+import { COARSE_POINTER_QUERY, PHONE_WIDE } from "@/lib/media-query";
 import { ReplyDraftHarness } from "../reply/reply-draft-harness";
 import type { DraftComment, ReplyTarget } from "../reply/reply-draft";
 
@@ -112,6 +112,31 @@ describe("ConciergeComposer", () => {
       expect(offered()).toBeNull();
     }
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("offers a suggestion on a touch screen with a button, which fills the field and opens no keyboard", async () => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: (query: string) => ({
+        matches: query === COARSE_POINTER_QUERY,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }),
+    });
+    try {
+      const { onSend } = renderComposer({ suggestion: "run the tests" });
+      const box = screen.getByPlaceholderText("run the tests") as HTMLTextAreaElement;
+      expect(document.querySelector("[data-prompt-suggestion]")?.textContent).toBe("run the tests");
+      fireEvent.click(screen.getByRole("button", { name: "Use suggestion" }));
+      await waitFor(() => expect(box.value).toBe("run the tests"));
+      expect(document.activeElement).not.toBe(box);
+      expect(screen.queryByRole("button", { name: "Use suggestion" })).toBeNull();
+      // The second tap of a double tap lands on what took the button's place.
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      expect(onSend).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(window, "matchMedia");
+    }
   });
 
   it("keeps the plain placeholder without a chat name", () => {

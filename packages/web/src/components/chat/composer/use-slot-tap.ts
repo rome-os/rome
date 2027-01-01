@@ -3,9 +3,10 @@ import { useCallback, useRef } from "react";
 /**
  * What Send's place, at the end of the message field's row, can hold, and
  * voice input beside it, which moves into that place while it holds nothing.
+ * An empty field's suggestion has its button there too.
  * In a chat's header, the phone and hanging up share a place the same way.
  */
-export type SlotControl = "send" | "stop" | "listen" | "call" | "hang-up";
+export type SlotControl = "send" | "stop" | "listen" | "suggestion" | "call" | "hang-up";
 
 /** How soon after a tap on such a place a tap on what replaced it is dropped. */
 const SLOT_DOUBLE_TAP_MS = 600;

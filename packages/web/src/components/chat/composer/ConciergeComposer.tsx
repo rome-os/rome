@@ -34,7 +34,12 @@ import {
 import { ComposerAddMenu } from "./ComposerAddMenu";
 import { ReplyBar } from "../reply/ReplyBar";
 import { carriesFiles, useReplyDraft } from "../reply/reply-draft";
-import { PromptSuggestion, SUGGESTED_PLACEHOLDER, usePromptSuggestion } from "./prompt-suggestion";
+import {
+  PromptSuggestion,
+  PromptSuggestionButton,
+  SUGGESTED_PLACEHOLDER,
+  usePromptSuggestion,
+} from "./prompt-suggestion";
 import { PendingUploadsList } from "./PendingUploadsList";
 import { uploadsTooLarge, usePendingAttachments } from "./use-pending-attachments";
 import { useFittedPlaceholder } from "./use-fitted-placeholder";
@@ -627,6 +632,11 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                 <span aria-hidden="true" className="inline-block size-2.5 bg-foreground" />
               </Button>
             )}
+            {/* Send takes its place as the field fills: a double tap must not send. */}
+            <PromptSuggestionButton
+              text={suggested.text}
+              onFill={() => tapSlot("suggestion", suggested.fill)}
+            />
             {uploadInFlight ? (
               <Button
                 variant="secondary"

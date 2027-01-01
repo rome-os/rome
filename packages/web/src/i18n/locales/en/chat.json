@@ -583,7 +583,8 @@
     "send": "Send",
     "sendTitle": "Send",
     "sendWhileRunningTitle": "Send while agent is working",
-    "stopGenerating": "Stop generating"
+    "stopGenerating": "Stop generating",
+    "useSuggestion": "Use suggestion"
   },
   "agentCard": {
     "usual": "Usual {{range}}",
