@@ -197,6 +197,7 @@ private fun SyncRow(entry: SyncLogEntry, zone: ZoneId) {
         entry.outcome == SyncOutcome.Deleted -> RomeIcons.Delete to R.string.sync_deleted
         failed -> RomeIcons.Error to triggerWords(entry.trigger)
         entry.trigger == SyncTrigger.Foreground -> RomeIcons.Phone to triggerWords(entry.trigger)
+        entry.trigger == SyncTrigger.Observer -> RomeIcons.CalendarMonth to triggerWords(entry.trigger)
         else -> RomeIcons.Refresh to triggerWords(entry.trigger)
     }
     val time = formatted(if (DateFormat.is24HourFormat(LocalContext.current)) "Hm" else "hm").format(entry.time.atZone(zone))
@@ -230,7 +231,11 @@ private fun SyncRow(entry: SyncLogEntry, zone: ZoneId) {
 }
 
 @StringRes
-private fun triggerWords(trigger: SyncTrigger): Int = if (trigger == SyncTrigger.Foreground) R.string.sync_opened_rome else R.string.sync_now
+private fun triggerWords(trigger: SyncTrigger): Int = when (trigger) {
+    SyncTrigger.Foreground -> R.string.sync_opened_rome
+    SyncTrigger.Observer -> R.string.sync_calendar_changed
+    SyncTrigger.Manual, SyncTrigger.Retry -> R.string.sync_now
+}
 
 @StringRes
 private fun syncFailureWords(code: String?): Int = when (code) {

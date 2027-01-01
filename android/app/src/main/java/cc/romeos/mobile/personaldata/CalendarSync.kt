@@ -22,9 +22,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -45,7 +47,7 @@ import kotlinx.serialization.json.putJsonObject
  * Calendar's Sync with Rome, as ios/Rome/PersonalData/CalendarSync.swift: the events around now go
  * to the open Rome's personal data, so its Agent has them while the app is closed. Each Rome has its
  * own switch and history, and only the one [serve] runs for syncs: when it starts and the app
- * comes to the front, after a live change, and on Sync now.
+ * comes to the front, when the phone's calendar changes, and on Sync now.
  *
  * The switch is the user's: the first connect turns it on, Delete uploaded data turns it off, and
  * nothing else moves it.
@@ -139,6 +141,12 @@ class CalendarSync(
         val last = _state.value.history.firstOrNull { it.outcome != SyncOutcome.Deleted }
         val recent = last != null && last.outcome != SyncOutcome.Error && Duration.between(last.time, now()) < THROTTLE
         if (!recent && !_state.value.syncing) sync(open, SyncTrigger.Foreground)
+    }
+
+    /** Syncs a few seconds after the last of the calendar's `changes`, in the background too, until cancelled. */
+    suspend fun follow(changes: Flow<Unit>) = changes.collectLatest {
+        delay(SETTLE_MILLIS)
+        open?.let { sync(it, SyncTrigger.Observer) }
     }
 
     fun syncNow() {
@@ -353,6 +361,9 @@ class CalendarSync(
         const val SOURCE = CalendarCapability.ID
         private const val TAG = "CalendarSync"
         private val THROTTLE: Duration = Duration.ofMinutes(15)
+
+        /** One change is often several writes. */
+        private const val SETTLE_MILLIS = 5_000L
 
         /** An unchanged calendar still goes whole this often. */
         private val RESEND: Duration = Duration.ofDays(1)

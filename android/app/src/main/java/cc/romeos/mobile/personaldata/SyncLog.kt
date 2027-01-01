@@ -15,11 +15,15 @@ enum class SyncTrigger(val wire: String) {
     @SerialName("retry")
     Retry("retry"),
 
+    /** The phone's calendar changed, whoever changed it. */
+    @SerialName("observer")
+    Observer("observer"),
+
     /** The app came to the front. */
     @SerialName("foreground")
     Foreground("foreground"),
 
-    /** Sync now, Connect, or a change made live. */
+    /** Sync now, or Connect. */
     @SerialName("manual")
     Manual("manual"),
 }

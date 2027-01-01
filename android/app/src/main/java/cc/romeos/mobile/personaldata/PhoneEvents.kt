@@ -2,8 +2,10 @@ package cc.romeos.mobile.personaldata
 
 import android.content.ContentResolver
 import android.content.ContentUris
+import android.database.ContentObserver
 import android.database.Cursor
 import android.net.Uri
+import android.provider.CalendarContract
 import android.provider.CalendarContract.Attendees
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Instances
@@ -12,6 +14,9 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 
 /** One event on the phone, or one occurrence of a repeating one, in the words the Rome keeps. */
 data class PhoneEvent(
@@ -37,6 +42,17 @@ data class PhoneEvent(
 
 /** The events of every calendar on the phone that touch a window. Off the main thread; a `SecurityException` without Android's permission. */
 object PhoneEvents {
+    /** Each change to the phone's calendars, whoever makes it. Needs Android's permission, as [read] does. */
+    fun changes(resolver: ContentResolver): Flow<Unit> = callbackFlow {
+        val observer = object : ContentObserver(null) {
+            override fun onChange(selfChange: Boolean) {
+                trySend(Unit)
+            }
+        }
+        resolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer)
+        awaitClose { resolver.unregisterContentObserver(observer) }
+    }
+
     fun read(resolver: ContentResolver, from: Instant, to: Instant, zone: ZoneId): List<PhoneEvent> {
         // A day wider: an all-day event is stored in UTC, up to a day off the phone's own.
         val window = Instances.CONTENT_URI.buildUpon().also {

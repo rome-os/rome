@@ -996,6 +996,7 @@
     <string name="synced_ago">Synced %1$s</string>
     <string name="sync_now">Sync now</string>
     <string name="sync_opened_rome">Opened Rome</string>
+    <string name="sync_calendar_changed">Calendar changed</string>
     <string name="sync_deleted">Uploaded data deleted</string>
     <string name="sync_up_to_date">Up to date</string>
     <string name="sync_no_network">Couldn\'t reach your Rome</string>

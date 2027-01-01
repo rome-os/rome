@@ -11,6 +11,7 @@ import java.time.ZoneOffset
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -166,6 +167,28 @@ class CalendarSyncTest {
         sync.foreground()
         rome.gate?.complete(Unit)
         runCurrent()
+        assertEquals(2, rome.batches.size)
+    }
+
+    @Test fun oneSyncFollowsABurstOfChangesOnceItSettles() = runTest {
+        val sync = sync()
+        turnOn(sync)
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+        backgroundScope.launch { sync.follow(changes) }
+        runCurrent()
+        events = listOf(event(1))
+        repeat(3) {
+            changes.tryEmit(Unit)
+            advanceTimeBy(4_000)
+        }
+        assertEquals(1, rome.batches.size)
+        advanceTimeBy(2_000)
+        assertEquals(2, rome.batches.size)
+        assertEquals("observer", rome.batches.last().getValue("batch").jsonObject.getValue("trigger").jsonPrimitive.content)
+        assertEquals(SyncTrigger.Observer, sync.history.first().trigger)
+        sync.setEnabled(false)
+        changes.tryEmit(Unit)
+        advanceTimeBy(6_000)
         assertEquals(2, rome.batches.size)
     }
 

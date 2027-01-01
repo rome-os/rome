@@ -15,8 +15,15 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -104,6 +111,34 @@ class PhoneEventsTest {
         // It touches the window's edge, and not a window apart from it.
         assertEquals(1, read(6, 8).size)
         assertEquals(0, read(7, 8).size)
+    }
+
+    /** What another app writes is told, and what the sync reads is not, or each sync would start the next. */
+    @Test fun aChangeIsToldAndAReadIsNot() = runBlocking {
+        val changes = Channel<Unit>(Channel.CONFLATED)
+        val watching = launch(Dispatchers.IO) { PhoneEvents.changes(resolver).collect { changes.send(it) } }
+        try {
+            // Those of the calendar's own making, and the watch itself, settle first.
+            while (withTimeoutOrNull(3_000) { changes.receive() } != null) Unit
+            resolver.insert(
+                Events.CONTENT_URI,
+                ContentValues().apply {
+                    put(Events.CALENDAR_ID, calendar)
+                    put(Events.TITLE, "New")
+                    put(Events.DTSTART, nine(4).toEpochMilli())
+                    put(Events.DTEND, nine(4, 10).toEpochMilli())
+                    put(Events.EVENT_TIMEZONE, "Asia/Shanghai")
+                },
+            )
+            assertNotNull(withTimeoutOrNull(5_000) { changes.receive() })
+            while (withTimeoutOrNull(3_000) { changes.receive() } != null) Unit
+            assertEquals(1, read(3, 6).size)
+            // A window no one asked for before, which the store has to work out first.
+            read(20, 28)
+            assertNull(withTimeoutOrNull(5_000) { changes.receive() })
+        } finally {
+            watching.cancel()
+        }
     }
 
     private companion object {
