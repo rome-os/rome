@@ -37,6 +37,20 @@ describe("Session", () => {
     expect(session.model).toBeNull();
   });
 
+  it("recordTurn() writes whether the thread owes the device rules only when said", () => {
+    const session = Session.create("main");
+    expect(session.deviceRulesOwed).toBe(false);
+    session.recordTurn({ provider: "openai", deviceRulesOwed: true });
+    expect(session.deviceRulesOwed).toBe(true);
+    expect([...session.pendingChanges().changes].sort()).toEqual(["deviceRulesOwed", "turn"]);
+    session.markSaved();
+    session.recordTurn({ provider: "openai" });
+    expect(session.deviceRulesOwed).toBe(true);
+    expect([...session.pendingChanges().changes]).toEqual(["turn"]);
+    session.recordTurn({ provider: "openai", deviceRulesOwed: false });
+    expect(session.deviceRulesOwed).toBe(false);
+  });
+
   it("recordTurn() keeps the reasoning effort when a turn reports none", () => {
     const session = Session.create("main");
     session.recordTurn({ provider: "openai", reasoningEffort: "xhigh" });

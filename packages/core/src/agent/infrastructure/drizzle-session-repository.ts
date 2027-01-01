@@ -276,6 +276,7 @@ function restore(row: SessionRow): Session {
     supersededFor: row.supersededFor,
     handoff: row.handoff,
     contextTokens: row.contextTokens,
+    deviceRulesOwed: row.deviceRulesOwed ?? false,
     createdAt: row.createdAt,
     lastActiveAt: row.lastActiveAt,
   });
@@ -297,6 +298,7 @@ function writeChanges(
   if (changes.has("reasoningEffort")) columns.reasoningEffort = state.reasoningEffort;
   if (changes.has("workingDir")) columns.workingDir = state.workingDir;
   if (changes.has("contextTokens")) columns.contextTokens = state.contextTokens;
+  if (changes.has("deviceRulesOwed")) columns.deviceRulesOwed = state.deviceRulesOwed;
   if (changes.has("setup")) columns.setup = state.setup;
   if (changes.has("lastActiveAt")) columns.lastActiveAt = state.lastActiveAt;
   // A completion is final. A stale instance that still believes the session is
@@ -330,6 +332,7 @@ function toRow(state: SessionState): typeof sessions.$inferInsert {
     supersededFor: state.supersededFor,
     handoff: state.handoff,
     contextTokens: state.contextTokens,
+    deviceRulesOwed: state.deviceRulesOwed,
     createdAt: state.createdAt,
     lastActiveAt: state.lastActiveAt,
     status: state.status,

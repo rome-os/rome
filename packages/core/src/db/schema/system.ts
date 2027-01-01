@@ -72,6 +72,9 @@ export const sessions = sqliteTable(
     /** How many tokens the provider's context held at the session's last
      *  turn that reported it. Null until one does. */
     contextTokens: integer("context_tokens"),
+    /** Whether the provider thread still owes the device folder's rules file
+     *  after a compaction. Null for rows written before the column existed. */
+    deviceRulesOwed: integer("device_rules_owed", { mode: "boolean" }),
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
     lastActiveAt: integer("last_active_at", { mode: "timestamp" }).notNull(),
     status: text("status", {
