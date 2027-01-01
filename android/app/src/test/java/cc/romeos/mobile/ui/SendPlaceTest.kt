@@ -17,6 +17,14 @@ class SendPlaceTest {
         assertNull(SendPlace.holds(hasDraft = false, running = true, listening = true))
     }
 
+    /** A suggestion's button takes the place only while nothing else has it, and a double tap on it never sends. */
+    @Test fun holdsASuggestionsButtonWhileEmpty() {
+        assertEquals(Control.Suggestion, SendPlace.holds(hasDraft = false, running = false, listening = false, suggests = true))
+        assertEquals(Control.Send, SendPlace.holds(hasDraft = true, running = false, listening = false, suggests = true))
+        assertEquals(Control.Stop, SendPlace.holds(hasDraft = false, running = true, listening = false, suggests = true))
+        assertTrue(SendPlace.dropsTap(Control.Send, 1_200, SendPlace.Tap(Control.Suggestion, atMs = 1_000)))
+    }
+
     @Test fun holdsNoStopDuringAVoiceConversation() {
         // Talking over Rome stops its turn. Typed words still send.
         assertNull(SendPlace.holds(hasDraft = false, running = true, listening = false, inConversation = true))

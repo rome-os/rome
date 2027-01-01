@@ -19,6 +19,9 @@ enum LiveEvent: Sendable {
     /// A task's question or approval that a card in the chat shows ended
     /// (`chat_card_settled`): `card` replaces the card of every part that shows it.
     case cardSettled(sessionId: String, card: JSONValue)
+    /// What the guardian may well write next (`prompt_suggestion`). Nil: none
+    /// holds any more.
+    case promptSuggestion(sessionId: String, text: String?)
     /// A Concierge chat's activity changed (`concierge_activity`). Nil: a
     /// state this build does not know, shown as no status line.
     /// `at`: when it took effect on the server, epoch milliseconds.
@@ -169,6 +172,9 @@ final class LiveEventsSocket: LiveEventSource {
     private let waitForSubscriptionRetry: @MainActor (Duration) async throws -> Void
     private var task: URLSessionWebSocketTask?
     private var subscriptions: [UUID: Subscription] = [:]
+    /// The suggestion each topic holds on this connection. The server sends it
+    /// once, as the topic is subscribed, so a later listener gets it from here.
+    private var suggestions: [String: LiveEvent] = [:]
     private var attempt = 0
     private var paused = false
     private var resync = LiveResync()
@@ -195,6 +201,7 @@ final class LiveEventsSocket: LiveEventSource {
         } else if isNew {
             sendFrame(type: "subscribe", topic: topic)
         }
+        if let suggestion = suggestions[topic] { handler(suggestion) }
         return token
     }
 
@@ -202,6 +209,7 @@ final class LiveEventsSocket: LiveEventSource {
         guard let removed = subscriptions.removeValue(forKey: token) else { return }
         if !subscriptions.values.contains(where: { $0.topic == removed.topic }) {
             retries.removeValue(forKey: removed.topic)?.work.cancel()
+            suggestions[removed.topic] = nil
             sendFrame(type: "unsubscribe", topic: removed.topic)
         }
     }
@@ -297,6 +305,7 @@ final class LiveEventsSocket: LiveEventSource {
 
     private func disconnect() {
         cancelRetries()
+        suggestions = [:]
         reconnectWork?.cancel()
         pingWork?.cancel()
         task?.cancel(with: .goingAway, reason: nil)
@@ -327,6 +336,7 @@ final class LiveEventsSocket: LiveEventSource {
 
     private func scheduleReconnect() {
         cancelRetries()
+        suggestions = [:]
         guard !paused, !subscriptions.isEmpty else { return }
         task = nil
         attempt += 1
@@ -370,6 +380,7 @@ final class LiveEventsSocket: LiveEventSource {
                 if owed { subscription.handler(.reconnected) } else if first { subscription.handler(.subscribed) }
             }
         case .event(let topic, let event):
+            if case .promptSuggestion(_, let text) = event { suggestions[topic] = text == nil ? nil : event }
             for subscription in subscriptions.values where subscription.topic == topic {
                 subscription.handler(event)
             }
@@ -448,6 +459,9 @@ final class LiveEventsSocket: LiveEventSource {
         case "chat_card_settled":
             guard let id = data["sessionId"]?.string, let card = data["card"], card["kind"]?.string != nil, card["id"]?.string != nil else { return nil }
             return .cardSettled(sessionId: id, card: card)
+        case "prompt_suggestion":
+            guard let id = data["sessionId"]?.string else { return nil }
+            return .promptSuggestion(sessionId: id, text: data["text"]?.string)
         case "concierge_activity":
             guard let chatId = data["chatId"]?.string, let activity = data["activity"] else { return nil }
             return .conciergeActivity(chatId: chatId, activity: ConciergeActivity(json: activity), at: data["at"]?.number)

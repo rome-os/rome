@@ -358,17 +358,43 @@ object Transcript {
                     out[card] = part.output
                     open.remove(part.toolUseId, card)
                 } else {
-                    val waitsOn = when (part) {
-                        is Part.Widget -> part.part.toolUseId.takeIf { part.part.waits }
-                        is Part.AiTools -> part.toolUseId
-                        is Part.WebOnly -> part.toolUseId
-                        else -> null
-                    }
-                    if (waitsOn != null) open[waitsOn] = message.id
+                    waitsOn(part)?.let { open[it] = message.id }
                 }
             }
         }
         return out
+    }
+
+    /**
+     * Whether a card waits on the guardian, by the web's rules: one the latest turn asked with,
+     * any approval, or the newest card of a task.
+     */
+    fun waitsOnGuardian(messages: List<ChatMessage>): Boolean {
+        val parsed = messages.map { Part.parse(it.content) }
+        val taskCards = mutableMapOf<String, JsonObject?>()
+        for ((index, message) in messages.withIndex()) {
+            if (message.isUser || message.isTrace) continue
+            for (part in parsed[index]) {
+                if (part is Part.Approval && part.part.status == null) return true
+                if (part is Part.TaskChat && part.show != "task") taskCards[part.chatId] = part.card
+            }
+        }
+        if (taskCards.values.any { AskMode.of(it, latest = true) == AskMode.Waiting }) return true
+        // A status line is no reply: a card before it still waits.
+        val talk = messages.indices.filter { parsed[it].none { part -> part is Part.StatusLine } }
+        val turn = talk.lastOrNull()?.let { messages[it].turnId }
+        val answers = answers(messages, parsed)
+        return talk.asReversed()
+            .takeWhile { messages[it].turnId == turn && !messages[it].isUser }
+            .any { !messages[it].isTrace && messages[it].id !in answers && parsed[it].any { part -> waitsOn(part) != null } }
+    }
+
+    /** The tool use a card's turn waits on, which its answer names; null for a part that waits on none. */
+    private fun waitsOn(part: Part): String? = when (part) {
+        is Part.Widget -> part.part.toolUseId.takeIf { part.part.waits }
+        is Part.AiTools -> part.toolUseId
+        is Part.WebOnly -> part.toolUseId
+        else -> null
     }
 
     /** "Answered: Tea" for an answer of at most 24 characters, else "Answered"; or "Dismissed". */

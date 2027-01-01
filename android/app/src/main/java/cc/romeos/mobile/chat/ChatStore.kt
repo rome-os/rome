@@ -59,6 +59,8 @@ data class ChatState(
     val running: Boolean = false,
     /** Stop was pressed and the turn has not ended yet: Stop waits. */
     val stopping: Boolean = false,
+    /** What the guardian may well write next, while no question or approval waits on them. */
+    val suggestion: String? = null,
     /** A short notice over the chat for a few seconds, about an action that failed. */
     val notice: ChatNotice? = null,
     /** Goes up when a reply or card arrives, live or by a read, so the list can count what came below. */
@@ -160,6 +162,8 @@ class ChatStore(
     fun prefill(text: String) = composer.prefill(text)
 
     private var messages: List<ChatMessage> = emptyList()
+    /** What the guardian may well write next, as the server last said. */
+    private var promptSuggestion: String? = null
     private var pending: List<PendingSend> = emptyList()
     /** The files of each pending send, by its id, so a failed send goes again whole. */
     private val pendingFiles = mutableMapOf<String, List<PickedFile>>()
@@ -776,6 +780,7 @@ class ChatStore(
     }
 
     private fun hold(send: PendingSend, files: List<PickedFile>) {
+        promptSuggestion = null
         pending = pending + send
         pendingFiles[send.id] = files
     }
@@ -960,6 +965,7 @@ class ChatStore(
             PendingSend(inputId, text.trim(), SendState.Sent, keepsDraft = false).takeIf { !held && text.isNotBlank() },
         )
         voiceSent += inputId
+        promptSuggestion = null
         publish { if (concierge) it.copy(running = true) else it }
         // Rome stores the turn just after it says so, and never announces it: read now, then again,
         // so the reply never draws above the words it answers.
@@ -1295,10 +1301,17 @@ class ChatStore(
                 thread?.let { focus -> focus.messages.firstOrNull { it.id == event.messageId }?.let { focus.receive(it.copy(status = event.status)) } }
                 publish { it }
             }
+            is LiveEvent.PromptSuggestion -> if (event.sessionId == sessionId) {
+                promptSuggestion = event.text
+                publish { it }
+            }
             // The server fills each task card's question or approval when it hands a page out.
             is LiveEvent.CardSettled -> if (event.sessionId == sessionId) refresh()
             // A reconnect may follow a change of the default made elsewhere: the chat's model is read again too.
             LiveEvent.Reconnected -> {
+                // The server sends the one that still holds after this.
+                promptSuggestion = null
+                publish { it }
                 reconnects.value++
                 refresh()
                 readChat()
@@ -1341,8 +1354,9 @@ class ChatStore(
         pending = pending.filter { it.id !in stored }
         pendingFiles.keys.retainAll(pending.map { it.id }.toSet())
         val rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge, unreadFrom = unread?.firstId)
+        val suggestion = promptSuggestion?.takeUnless { Transcript.waitsOnGuardian(messages) }
         _state.update { now ->
-            change(now).copy(rows = rows, unread = unread, thread = threadView(rows))
+            change(now).copy(rows = rows, unread = unread, thread = threadView(rows), suggestion = suggestion)
         }
         // Only a shown chat is kept (never a live message alone over the kept copy), and never by a
         // store that left the screen, whose late read would write over the one that replaced it.

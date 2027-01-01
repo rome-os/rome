@@ -29,6 +29,8 @@ sealed interface LiveEvent {
     data class Status(val sessionId: String, val messageId: String, val status: String?) : LiveEvent
     /** A task's question or approval that a card in the chat shows ended. */
     data class CardSettled(val sessionId: String) : LiveEvent
+    /** What the guardian may well write next (`null`: none holds any more). */
+    data class PromptSuggestion(val sessionId: String, val text: String?) : LiveEvent
     /**
      * A chat's task list changed; `list` is false when only rows it does not show did. `taskIds`
      * names the task chats whose status may have changed, for task links; null from an older
@@ -83,6 +85,7 @@ sealed interface LiveFrame {
                     if (id != null && message != null) LiveEvent.Status(id, message, data.string("status")) else null
                 }
                 "chat_card_settled" -> data.string("sessionId")?.let(LiveEvent::CardSettled)
+                "prompt_suggestion" -> data.string("sessionId")?.let { LiveEvent.PromptSuggestion(it, data.string("text")) }
                 "tasks_changed" -> data.string("chatId")?.let {
                     val ids = (data["taskIds"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { id -> (id as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }
                     LiveEvent.TasksChanged(it, data.bool("list") != false, ids)
@@ -129,6 +132,11 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
     private val owed = mutableSetOf<String>()
     private data class Retry(val waitMs: Long, val job: Job)
     private val retries = mutableMapOf<String, Retry>()
+    /**
+     * The suggestion each topic holds on this connection. The server sends it once, as the topic
+     * is subscribed, so a later listener gets it from here.
+     */
+    private val suggestions = mutableMapOf<String, LiveEvent.PromptSuggestion>()
 
     fun subscribe(topic: String, handler: (LiveEvent) -> Unit): Any {
         val token = Any()
@@ -137,6 +145,7 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
         if (socket == null) {
             if (reconnect?.isActive != true) connect()
         } else if (isNew) send("subscribe", topic)
+        suggestions[topic]?.let(handler)
         return token
     }
 
@@ -145,6 +154,7 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
         if (subscriptions.values.none { it.topic == removed.topic }) {
             retries.remove(removed.topic)?.job?.cancel()
             owed.remove(removed.topic)
+            suggestions.remove(removed.topic)
             send("unsubscribe", removed.topic)
         }
     }
@@ -232,12 +242,18 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
                     for (sub in subscriptions.values.toList()) if (sub.topic == frame.topic) sub.handler(LiveEvent.Reconnected)
                 }
             }
-            is LiveFrame.Event -> for (sub in subscriptions.values.toList()) if (sub.topic == frame.topic) sub.handler(frame.event)
+            is LiveFrame.Event -> {
+                (frame.event as? LiveEvent.PromptSuggestion)?.let {
+                    if (it.text == null) suggestions.remove(frame.topic) else suggestions[frame.topic] = it
+                }
+                for (sub in subscriptions.values.toList()) if (sub.topic == frame.topic) sub.handler(frame.event)
+            }
         }
     }
 
     private fun dropped(refused: String? = null) {
         socket = null
+        suggestions.clear()
         if (paused || subscriptions.isEmpty()) return
         cancelRetries()
         attempt += 1
@@ -260,6 +276,7 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
         generation += 1
         socket?.close(1001, null)
         socket = null
+        suggestions.clear()
     }
 
     private fun send(type: String, topic: String) {

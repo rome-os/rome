@@ -235,6 +235,31 @@ class ChatStoreTest {
         store.stop()
     }
 
+    @Test fun aSuggestionHoldsUntilTheServerOrASendEndsIt() = runBlocking {
+        answer(MESSAGES, page("a"))
+        val api = api()
+        val live = LiveEvents(api, scope)
+        val store = ChatStore("c1", api, live, scope)
+        store.start()
+        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } }
+        fun suggest(text: String?) = socket!!.send(
+            """{"type":"event","topic":"chat.session:c1","event":"prompt_suggestion","data":{"sessionId":"c1","text":${JsonPrimitive(text)}}}""",
+        )
+        suggest("run the tests")
+        waitFor { store.state.value.suggestion == "run the tests" }
+        // The server sends it once per connection: a later listener gets the one that holds.
+        val late = CopyOnWriteArrayList<LiveEvent>()
+        live.subscribe(LiveTopic.chat("c1")) { late += it }
+        assertEquals(listOf<LiveEvent>(LiveEvent.PromptSuggestion("c1", "run the tests")), late.toList())
+        suggest(null)
+        waitFor { store.state.value.suggestion == null }
+        suggest("again")
+        waitFor { store.state.value.suggestion == "again" }
+        store.send("something else")
+        assertNull(store.state.value.suggestion)
+        store.stop()
+    }
+
     @Test fun anEditKeepsTheReplyChainInTheCachedChat() = runBlocking {
         answer(MESSAGES, json("""{"messages":[
             {"id":"reply","sessionId":"c1","role":"assistant","content":"[]","createdAt":"2026-12-17T10:00:00Z","chatThreadId":"root"}

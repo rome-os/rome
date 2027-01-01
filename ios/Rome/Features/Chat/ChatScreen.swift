@@ -100,7 +100,7 @@ struct ChatScreen: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     CommentChips(store: store)
-                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, model: ChatModel(options: workspace.modelOptions, store: store), folders: store.folders, onFolders: {
+                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), suggestion: store.suggestion, stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, model: ChatModel(options: workspace.modelOptions, store: store), folders: store.folders, onFolders: {
                         composerFocused = false
                         showsFolders = true
                     }, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, hasComments: !store.comments.isEmpty, voiceWords: store, call: workspace.voiceConversation, callRequests: callRequests) {

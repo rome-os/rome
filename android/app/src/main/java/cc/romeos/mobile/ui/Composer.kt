@@ -161,6 +161,8 @@ internal fun Composer(
     stopping: Boolean = false,
     /** A reply chain is in focus: a send with no reply picked goes to it. */
     inThread: Boolean = false,
+    /** What the guardian may well write next, which the empty field offers. */
+    suggestion: String? = null,
     /** The topic chat's name, which the empty field shows; null for the main Chat and a chat with no name yet. */
     chatName: String? = null,
     compactEditing: Boolean = false,
@@ -411,7 +413,8 @@ internal fun Composer(
     val finishing = dictation?.finishing == true
     // Voice input would take a running conversation's microphone.
     val voiceInput = (voiceAvailable && !call.active) || listening
-    val holds = SendPlace.holds(hasDraft, running, listening, callHere)
+    val offered = suggestion?.takeIf { canEdit && text.isEmpty() && !hasDraft && !running && !inThread && replyTo == null && !listening && !callHere }
+    val holds = SendPlace.holds(hasDraft, running, listening, callHere, suggests = offered != null)
     val placeRoom = SendPlace.takesRoom(holds, listening, roomAtListen, awaitingStop = sentAt != null)
     LaunchedEffect(running) { if (running) sentAt = null }
     LaunchedEffect(sentAt) {
@@ -624,7 +627,9 @@ internal fun Composer(
                             Box {
                                 if (text.isEmpty()) {
                                     val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.outline)
-                                    if (chatName != null && !listening && !inThread) {
+                                    if (offered != null) {
+                                        Text(offered, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    } else if (chatName != null && !listening && !inThread) {
                                         NamedPlaceholder(chatName, style)
                                     } else {
                                         Text(
@@ -789,6 +794,12 @@ internal fun Composer(
                                     ) {
                                         Icon(RomeIcons.ArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
                                     }
+                                    SendPlace.Control.Suggestion -> ComposerButton(
+                                        onClick = { tapPlace(SendPlace.Control.Suggestion) { offered?.let { text = it } } },
+                                        label = stringResource(R.string.use_suggestion),
+                                    ) {
+                                        Icon(RomeIcons.ArrowForward, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                                    }
                                     // Listening, or a send waiting for its Stop, keeps the room empty.
                                     else -> Spacer(Modifier.size(36.dp))
                                 }
@@ -808,7 +819,7 @@ internal fun Composer(
  */
 internal object SendPlace {
     /** What the place holds, and `Listen` for voice input's taps while the place is folded. */
-    enum class Control { Send, Stop, Listen }
+    enum class Control { Send, Stop, Suggestion, Listen }
 
     class Tap(val control: Control, val atMs: Long)
 
@@ -823,11 +834,14 @@ internal object SendPlace {
      * finish. Otherwise Stop while a turn runs, but not while a voice conversation talks in this
      * chat: talking over Rome stops its turn.
      * While listening, the field's stop is voice input's, so an empty field holds nothing.
+     * An empty field's suggestion has its button here, so a tap that fills the field moves no
+     * other control.
      */
-    fun holds(hasDraft: Boolean, running: Boolean, listening: Boolean, inConversation: Boolean = false): Control? = when {
+    fun holds(hasDraft: Boolean, running: Boolean, listening: Boolean, inConversation: Boolean = false, suggests: Boolean = false): Control? = when {
         hasDraft -> Control.Send
         inConversation || listening -> null
         running -> Control.Stop
+        suggests -> Control.Suggestion
         else -> null
     }
 

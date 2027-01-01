@@ -628,6 +628,7 @@ final class DemoBackend: RomeBackend {
         let original = target.flatMap { target in (messages[sessionId] ?? []).first { $0.id == target.messageId } }
         let sent = quoting(user(inputId, stored, at: .now, session: sessionId), original)
         insert(sessionId, sent)
+        bus.emit(LiveTopic.chat(sessionId), .promptSuggestion(sessionId: sessionId, text: nil))
         let turnId = "turn-\(nextID())"
         setRunning(sessionId, turnId)
         let topic = topicChats.firstIndex { $0.id == sessionId }
@@ -656,7 +657,10 @@ final class DemoBackend: RomeBackend {
                     insert(sessionId, trace(steps: Self.taskReplies.count, at: .now, session: sessionId))
                 }
             }
-            if running[sessionId] == turnId { setRunning(sessionId, nil) }
+            if running[sessionId] == turnId {
+                setRunning(sessionId, nil)
+                bus.emit(LiveTopic.chat(sessionId), .promptSuggestion(sessionId: sessionId, text: demoText("开个任务吧，做完把结果和截图一起发我", "Start a task, and send me the result with screenshots")))
+            }
         }
         return CreatedTurn(turnId: turnId, inputId: inputId, disposition: "started")
     }
