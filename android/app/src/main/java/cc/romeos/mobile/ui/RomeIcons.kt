@@ -51,6 +51,8 @@ object RomeIcons {
     val Connections @Composable get() = icon(R.drawable.ic_hub)
     val Copy @Composable get() = icon(R.drawable.ic_content_copy)
     val Delete @Composable get() = icon(R.drawable.ic_delete)
+    val Desktop @Composable get() = icon(R.drawable.ic_desktop_windows)
+    val Devices @Composable get() = icon(R.drawable.ic_devices)
     val Document @Composable get() = icon(R.drawable.ic_description)
     val Edit @Composable get() = icon(R.drawable.ic_edit)
     val Error @Composable get() = icon(R.drawable.ic_error)

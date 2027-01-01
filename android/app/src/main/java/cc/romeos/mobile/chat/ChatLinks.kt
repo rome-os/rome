@@ -98,18 +98,10 @@ object TaskLinks {
     const val PREFIX = "#rome-task="
 
     /** The task chat a link names, or null for any other href and for an id that does not decode, which then reads as the plain link it is. */
-    fun chatId(href: String?): String? {
-        if (href == null || !href.startsWith(PREFIX)) return null
-        return strictDecode(href.substring(PREFIX.length))?.takeIf { it.isNotEmpty() }
-    }
+    fun chatId(href: String?): String? = LinkId.read(href, PREFIX)
 
     /** The href of a link to a task chat: its id percent-encoded as UTF-8 after [PREFIX], as iOS's `TaskLink.url` writes it. */
-    fun href(chatId: String): String = PREFIX + buildString {
-        for (byte in chatId.toByteArray(Charsets.UTF_8)) {
-            val c = byte.toInt() and 0xFF
-            if (c.toChar().let { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "-._~" }) append(c.toChar()) else append("%%%02X".format(c))
-        }
-    }
+    fun href(chatId: String): String = PREFIX + LinkId.encode(chatId)
 
     /** The task chats a Markdown text links to. */
     fun ids(text: String): Set<String> {
@@ -123,6 +115,22 @@ object TaskLinks {
             at = text.indexOf(PREFIX, end)
         }
         return found
+    }
+}
+
+/** The id after the prefix of a link's href, as [TaskLinks] and [DeviceLinks] write it: percent-encoded as UTF-8. */
+internal object LinkId {
+    /** The id in an href that starts with `prefix`, or null for any other href and for an id that does not decode. */
+    fun read(href: String?, prefix: String): String? {
+        if (href == null || !href.startsWith(prefix)) return null
+        return strictDecode(href.substring(prefix.length))?.takeIf { it.isNotEmpty() }
+    }
+
+    fun encode(id: String): String = buildString {
+        for (byte in id.toByteArray(Charsets.UTF_8)) {
+            val c = byte.toInt() and 0xFF
+            if (c.toChar().let { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "-._~" }) append(c.toChar()) else append("%%%02X".format(c))
+        }
     }
 
     /** Percent-decodes as UTF-8; null for a malformed escape or bytes that are no UTF-8. A `+` stays a `+`. */

@@ -293,6 +293,7 @@
     <string name="failed_delete">删除定时任务失败</string>
     <string name="action_done">标记完成</string>
     <string name="action_cancel">取消</string>
+    <string name="choose_device">选择设备</string>
     <string name="action_pause">暂停</string>
     <string name="action_resume">恢复</string>
     <string name="action_delete">删除</string>

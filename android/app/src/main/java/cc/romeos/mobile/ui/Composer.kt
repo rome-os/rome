@@ -23,6 +23,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.content.MediaType
@@ -55,6 +56,7 @@ import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.then
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -62,6 +64,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -85,8 +88,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -99,6 +106,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,6 +125,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ChatStore
+import cc.romeos.mobile.chat.DeviceLinks
 import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.PickedFile
 import cc.romeos.mobile.chat.Quote
@@ -179,7 +188,7 @@ internal fun Composer(
     LaunchedEffect(composer) { composer.open() }
     val canEdit = composer.canEdit
     val field = composer.textField
-    var text by composer::text
+    val text = field.text.toString()
     val files = composer.files
     val picked = files.picked
     val replyTo = composer.replyTo
@@ -266,7 +275,7 @@ internal fun Composer(
             item.text?.takeIf { it.isNotEmpty() }?.let { texts += it }
             true
         }
-        if (texts.isNotEmpty()) field.edit { pasteAtSelection(texts.joinToString("\n")) }
+        if (texts.isNotEmpty()) field.edit { pasteAtSelection(DeviceLinks.plain(texts.joinToString("\n"))) }
         add(uris, true)
         rest
     }
@@ -341,6 +350,14 @@ internal fun Composer(
         composer.focusTaken()
     }
     val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+    // A picked device is its link in the text and one block in the field.
+    val shownText = remember(text) { shownDevices(text) }
+    val deviceEdits = remember(composer, store.concierge) { DeviceEdits { typedAt -> composer.edited(typedAt.takeIf { store.concierge }) } }
+    val deviceFill = surfaceColors().taskChip
+    val deviceIcon = rememberVectorPainter(RomeIcons.Devices)
+    val scroll = remember(composer) { ScrollState(0) }
+    var layout by remember { mutableStateOf<(() -> TextLayoutResult?)?>(null) }
+    if (store.concierge) DevicePicker(composer, workspace) { focus.requestFocus() }
     // Whether the text wraps at the width it has on one line beside + and Send. Measured there
     // whatever the shape, as on iOS: a line count taken at the current width would flip the
     // shape that sets that width, back and forth.
@@ -424,16 +441,16 @@ internal fun Composer(
     val controls = (if (placeRoom) 1 else 0) + (if (voiceInput) 1 else 0)
     val compactTrailing = if (controls == 0) 18.dp else 7.dp + 44.dp * controls
     val compactInsets = 51.dp + compactTrailing
-    val multiline = remember(text, fieldWidth, compactInsets, textStyle) {
+    val multiline = remember(shownText, fieldWidth, compactInsets, textStyle) {
         val width = fieldWidth - with(density) { compactInsets.roundToPx() }
-        text.isNotEmpty() && width > 0 && measurer.measure(text, textStyle, constraints = Constraints(maxWidth = width)).lineCount > 1
+        text.isNotEmpty() && width > 0 && measurer.measure(shownText, textStyle, constraints = Constraints(maxWidth = width)).lineCount > 1
     }
     // Past six lines at the full width the field offers Expand, up to twelve, as on iOS. It folds
     // again once the text is back under six lines, and when it is sent or cleared.
     var expanded by remember(store.sessionId) { mutableStateOf(false) }
-    val overflows = remember(text, fieldWidth, textStyle) {
+    val overflows = remember(shownText, fieldWidth, textStyle) {
         val width = fieldWidth - with(density) { 36.dp.roundToPx() }
-        text.isNotEmpty() && width > 0 && measurer.measure(text, textStyle, constraints = Constraints(maxWidth = width)).lineCount > FOLDED_LINES
+        text.isNotEmpty() && width > 0 && measurer.measure(shownText, textStyle, constraints = Constraints(maxWidth = width)).lineCount > FOLDED_LINES
     }
     LaunchedEffect(overflows) { if (!overflows) expanded = false }
     val showsExpansion = (overflows || expanded) && !listening && !compactEditing
@@ -599,61 +616,74 @@ internal fun Composer(
                 Box(Modifier.onSizeChanged { fieldWidth = it.width }) {
                     val trailing by animateDpAsState(if (rows) 18.dp else compactTrailing, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "trailing")
                     val dropped = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f)
-                    BasicTextField(
-                        state = field,
-                        enabled = canEdit,
-                        // A field that only reads loses the keyboard. One that keeps it takes no typing either.
-                        readOnly = listening && !keepsKeyboard,
-                        inputTransformation = remember { InputTransformation { if (dictation != null) revertAllChanges() } },
-                        // On Cancel, the words that letting go drops fade.
-                        outputTransformation = remember(dropped) {
-                            OutputTransformation {
-                                if (hold.target == ReleaseTarget.Cancel && wordsFrom < length) addStyle(SpanStyle(color = dropped), wordsFrom, length)
-                            }
-                        },
-                        textStyle = textStyle,
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = when {
-                            compactEditing -> 2
-                            // Above the keyboard, a hold leaves the chat some room.
-                            holding && keepsKeyboard -> 3
-                            expanded -> EXPANDED_LINES
-                            else -> FOLDED_LINES
-                        }),
-                        decorator = TextFieldDecorator { inner ->
-                            Box {
-                                if (text.isEmpty()) {
-                                    val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.outline)
-                                    if (chatName != null && !listening && !inThread) {
-                                        NamedPlaceholder(chatName, style)
-                                    } else {
-                                        Text(
-                                            stringResource(
-                                                when {
-                                                    finishing -> R.string.transcribing
-                                                    listening -> R.string.listening
-                                                    inThread -> R.string.message_in_thread
-                                                    !store.concierge -> R.string.reply_to_task
-                                                    else -> R.string.message
-                                                },
-                                            ),
-                                            style = style,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                    CompositionLocalProvider(LocalClipboard provides rememberDeviceClipboard()) {
+                        WithDeviceKeyboard(deviceEdits) {
+                            BasicTextField(
+                                state = field,
+                                inputTransformation = remember(deviceEdits) { InputTransformation { if (dictation != null) revertAllChanges() }.then(deviceEdits) },
+                                // On Cancel, the words that letting go drops fade.
+                                outputTransformation = remember(dropped) {
+                                    OutputTransformation {
+                                        val from = shownDevices(asCharSequence().take(wordsFrom).toString()).length
+                                        with(ShowDevices) { transformOutput() }
+                                        if (hold.target == ReleaseTarget.Cancel && from < length) addStyle(SpanStyle(color = dropped), from, length)
                                     }
-                                }
-                                inner()
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                            .padding(start = if (rows) 18.dp else 51.dp, end = trailing, top = 14.dp, bottom = 14.dp + if (rows) 44.dp else 0.dp)
-                            .focusRequester(focus)
-                            .onFocusChanged { focused = it.isFocused }
-                            .contentReceiver(receiver),
-                    )
+                                },
+                                onTextLayout = { layout = it },
+                                scrollState = scroll,
+                                enabled = canEdit,
+                                // A field that only reads loses the keyboard. One that keeps it takes no typing either.
+                                readOnly = listening && !keepsKeyboard,
+                                textStyle = textStyle,
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = when {
+                                    compactEditing -> 2
+                                    // Above the keyboard, a hold leaves the chat some room.
+                                    holding && keepsKeyboard -> 3
+                                    expanded -> EXPANDED_LINES
+                                    else -> FOLDED_LINES
+                                }),
+                                decorator = TextFieldDecorator { inner ->
+                                    Box {
+                                        if (text.isEmpty()) {
+                                            val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.outline)
+                                            if (chatName != null && !listening && !inThread) {
+                                                NamedPlaceholder(chatName, style)
+                                            } else {
+                                                Text(
+                                                    stringResource(
+                                                        when {
+                                                            finishing -> R.string.transcribing
+                                                            listening -> R.string.listening
+                                                            inThread -> R.string.message_in_thread
+                                                            !store.concierge -> R.string.reply_to_task
+                                                            else -> R.string.message
+                                                        },
+                                                    ),
+                                                    style = style,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        Box(
+                                            Modifier.drawBehind {
+                                                val lines = layout?.invoke() ?: return@drawBehind
+                                                clipRect { translate(top = -scroll.value.toFloat()) { drawDevices(lines, deviceFill, deviceIcon, textStyle.color) } }
+                                            },
+                                        ) { inner() }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .padding(start = if (rows) 18.dp else 51.dp, end = trailing, top = 14.dp, bottom = 14.dp + if (rows) 44.dp else 0.dp)
+                                    .focusRequester(focus)
+                                    .onFocusChanged { focused = it.isFocused }
+                                    .contentReceiver(receiver),
+                            )
+                        }
+                    }
                     // It stays while a finger is on it: listening makes the field one that starts no hold.
                     var fieldHeld by remember { mutableStateOf(false) }
                     if (fieldHolds || fieldHeld) {

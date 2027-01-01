@@ -576,7 +576,7 @@ class ChatStore(
      * the chain's last message with words in it, so it joins the chain.
      */
     fun send(text: String, files: List<PickedFile> = emptyList(), replyTo: Quote? = null) {
-        val trimmed = text.trim()
+        val trimmed = DeviceLinks.sent(text.trim())
         if (trimmed.isEmpty() && files.isEmpty()) return
         val reply = replyTo ?: thread?.reply?.let(::quoteOf)
         go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri, picked = it.file) }, replyTo = reply), files, fromComposer = true)
