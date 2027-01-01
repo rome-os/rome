@@ -172,11 +172,11 @@
 
     <string name="attachment">附件</string>
     <string name="take_photo">拍照</string>
-    <string name="photo_limit">一条消息最多带 4 张照片</string>
+    <string name="photo_limit">一条消息最多带 4 张照片或视频</string>
     <string name="camera_unavailable">无法打开相机</string>
     <string name="expand_input">展开输入框</string>
     <string name="collapse_input">收起输入框</string>
-    <string name="add_photos">添加照片</string>
+    <string name="add_photos">添加照片或视频</string>
     <string name="files">文件</string>
     <string name="draft_save_failed">草稿未能保存。请在退出 Rome 前释放存储空间并重新打开此聊天。</string>
     <string name="draft_restore_failed">无法恢复草稿</string>

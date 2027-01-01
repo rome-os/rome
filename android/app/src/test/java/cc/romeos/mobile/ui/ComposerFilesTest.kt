@@ -164,4 +164,23 @@ class ComposerFilesTest {
         assertEquals(4, files.photoRoom)
         assertFalse(files.preparing)
     }
+
+    @Test fun aVideoTakesAPhotosSlot() {
+        val files = ComposerFiles(limit = 4)
+        files.picked = listOf(photo("a"), PickedFile(temp.root.upload("b.mp4", "video/mp4", byteArrayOf(1)), ""))
+        assertEquals(2, files.photoRoom)
+    }
+
+    @Test fun aLongerVideoIsCompressedMoreUntilItIsTooLong() {
+        assertEquals(VideoQuality(720, 5_000_000), videoQuality(10_000))
+        assertEquals(720, videoQuality(90_000)?.shortSide)
+        assertEquals(480, videoQuality(100_000)?.shortSide)
+        assertEquals(480, videoQuality(280_000)?.shortSide)
+        assertNull(videoQuality(290_000))
+        assertNull(videoQuality(0))
+        for (seconds in 30L..280L step 10) {
+            val bits = (videoQuality(seconds * 1000)!!.bitrate + 128_000L) * seconds
+            assertTrue(bits / 8 < VIDEO_BYTES)
+        }
+    }
 }

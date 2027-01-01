@@ -40,14 +40,18 @@ internal class AttachmentReader(context: Context, private val drafts: DraftStore
 /**
  * A picked file's bytes, with its name and type. A file over its limit is refused before
  * it is read, as is one the phone cannot read. A JPEG photo loses its location before it
- * goes, as on iOS.
+ * goes, as on iOS, and so does a video from the library ([readVideo]).
  */
 private suspend fun read(context: Context, uri: Uri, photo: Boolean, target: File): Picked = try {
     val resolver = context.contentResolver
     val type = resolver.getType(uri) ?: "application/octet-stream"
     val image = photo || type.startsWith("image/")
     val limit = if (image) IMAGE_BYTES else FILE_BYTES
-    var name = if (image) "image" else "file"
+    var name = when {
+        type.startsWith("video/") -> "video"
+        image -> "image"
+        else -> "file"
+    }
     var size = -1L
     resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
         if (cursor.moveToFirst()) {
@@ -55,7 +59,9 @@ private suspend fun read(context: Context, uri: Uri, photo: Boolean, target: Fil
             if (!cursor.isNull(1)) size = cursor.getLong(1)
         }
     }
-    if (photo && !type.startsWith("image/")) {
+    if (photo && type.startsWith("video/")) {
+        readVideo(context, uri, name, size, target)
+    } else if (photo && !type.startsWith("image/")) {
         // A pasted clip can hold other files beside its pictures.
         Picked.Refused(R.string.file_unreadable)
     } else if (size > limit) {
