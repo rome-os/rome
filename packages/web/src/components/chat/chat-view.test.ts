@@ -5,6 +5,7 @@ import {
   buildRows,
   currentReplyMessages,
   interactionResultKey,
+  isAwaitingApproval,
   isAwaitingGuardian,
   isLockedByCard,
   isLastTurnFailed,
@@ -426,6 +427,28 @@ describe("isLastTurnFailed", () => {
     expect(failed([trace(MAIN, "t1", "completed"), trace(MAIN, "t2", "error")])).toBe(true);
     expect(failed([])).toBe(false);
   });
+});
+
+it("waits on an undecided approval from an earlier turn", () => {
+  const awaiting = (status: string) => {
+    const main = [
+      mk(MAIN, "user", "t1", [{ type: "text", content: "email Dana" }]),
+      mk(MAIN, "assistant", "t1", [
+        {
+          type: "approval_card",
+          approvalId: "a1",
+          actionName: "send",
+          preview: { kind: "generic", title: "Send", summary: "To Dana" },
+          status,
+        },
+      ]),
+      mk(MAIN, "user", "t2", [{ type: "text", content: "and the weather?" }]),
+      mk(MAIN, "assistant", "t2", [{ type: "text", content: "Sunny." }]),
+    ];
+    return isAwaitingApproval(buildChatView(new Map([[MAIN, main]]), MAIN, MAIN_IDENTITY));
+  };
+  expect(awaiting("pending")).toBe(true);
+  expect(awaiting("approved")).toBe(false);
 });
 
 describe("isAwaitingGuardian", () => {

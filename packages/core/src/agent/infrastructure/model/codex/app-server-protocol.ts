@@ -308,9 +308,9 @@ export interface ThreadSampleParams {
 
 export interface ThreadSampleResponse {
   text: string | null;
-  inputTokens: number;
-  cachedInputTokens: number;
-  outputTokens: number;
+  inputTokens: number | null;
+  cachedInputTokens: number | null;
+  outputTokens: number | null;
 }
 
 export interface TurnInterruptParams {

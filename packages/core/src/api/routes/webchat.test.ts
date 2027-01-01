@@ -9925,9 +9925,12 @@ describe("Webchat API", () => {
     });
 
     describe("prompt suggestion", () => {
-      const open = async (suggestNextInput: () => Promise<string | null>) => {
+      const open = async (
+        suggestNextInput: () => Promise<string | null>,
+        opening: () => Promise<void> = async () => {},
+      ) => {
         let turns = 0;
-        deps.agentSessionManager = fakeSessionManager(async (key) => ({
+        const session = (key: AgentSessionKey): FakeSession => ({
           key,
           sessionId: "agent-session",
           status: "idle",
@@ -9943,7 +9946,11 @@ describe("Webchat API", () => {
           onStatusChange: () => () => {},
           stop: async () => {},
           close: async () => {},
-        }));
+        });
+        deps.agentSessionManager = fakeSessionManager(async (key) => {
+          await opening();
+          return session(key);
+        });
         const sessionId = "sess-suggestion";
         await deps.webchatRepo.createSession(sessionId, "Suggestion");
         const { routes, runtime } = createWebchatRuntime(deps);
@@ -9962,7 +9969,11 @@ describe("Webchat API", () => {
               body: JSON.stringify(body),
             }),
           );
-        return { follow, send };
+        const remove = () =>
+          runWithSessionActor({ kind: "guardian", userId: "seat", via: "loopback" }, () =>
+            routes.request(`/chat/sessions/${sessionId}`, { method: "DELETE" }),
+          );
+        return { follow, send, remove };
       };
 
       it("follows the reply to a person, and goes with the next message", async () => {
@@ -9996,6 +10007,34 @@ describe("Webchat API", () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
         expect(told).toEqual([]);
         expect(follow()).toEqual([]);
+      });
+
+      it("goes once the next message is recorded, before its session opens", async () => {
+        let opens = 0;
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        const { follow, send } = await open(
+          async () => "run the tests",
+          async () => {
+            if (++opens > 1) await held;
+          },
+        );
+        const told = follow();
+        await send({ text: "fix it" });
+        await rs.waitFor(() => expect(told).toEqual(["run the tests"]));
+        const sent = send({ text: "thanks" });
+        await rs.waitFor(() => expect(told).toEqual(["run the tests", null]));
+        release();
+        await sent;
+      });
+
+      it("goes with its chat", async () => {
+        const { follow, send, remove } = await open(async () => "run the tests");
+        const told = follow();
+        await send({ text: "fix it" });
+        await rs.waitFor(() => expect(told).toEqual(["run the tests"]));
+        expect((await remove()).status).toBe(200);
+        expect(told).toEqual(["run the tests", null]);
       });
 
       it("is not asked for after a turn no person asked for", async () => {

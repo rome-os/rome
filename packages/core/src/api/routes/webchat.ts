@@ -3769,6 +3769,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // goes with the chat in the delete's own transaction.
     if (deps.concierge) await deps.concierge.endTaskChat(sessionId, "deleted");
     else await deps.webchatRepo.deleteSession(sessionId);
+    dropPromptSuggestion(sessionId);
     // A held conversation goes with its chat.
     await deps.chatProviders?.release(sessionId);
     // Told after the delete, as an archive is, so the activity reads the
@@ -5448,6 +5449,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         inputState: existing.inputState,
       });
     }
+    // The owner's input announces no insert, and its turn may start late or never.
+    dropPromptSuggestion(sessionId);
     logInboundMessage({
       channel: "webchat",
       threadId: sessionId,
