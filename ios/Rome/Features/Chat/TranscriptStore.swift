@@ -97,10 +97,13 @@ final class TranscriptStore {
     let unreadPill = UnreadPill()
     /// What the guardian may well write next, as the server last said.
     private var promptSuggestion: String?
+    /// The newest page was read since the chat opened or its socket came back.
+    /// Until then a card that waits may be missing from `messages`.
+    private var caughtUp = false
     /// It, while the composer may offer it: nothing runs, and no question,
     /// approval, reply or comment waits.
     var suggestion: String? {
-        guard let promptSuggestion, !running, threadFocus == nil, quote == nil, comments.isEmpty,
+        guard let promptSuggestion, caughtUp, !running, threadFocus == nil, quote == nil, comments.isEmpty,
               !TranscriptBuilder.waitsOnGuardian(messages, approval: approvalStatus) else { return nil }
         return promptSuggestion
     }
@@ -316,6 +319,7 @@ final class TranscriptStore {
         closed = false
         needsFetch = true
         promptSuggestion = nil
+        caughtUp = false
         tokens.append(backend.events.subscribe(LiveTopic.chat(sessionId)) { [weak self] event in
             self?.handle(event)
         })
@@ -435,6 +439,7 @@ final class TranscriptStore {
             readOnce = true
             loadWorked()
             needsFetch = false
+            caughtUp = true
             if openRead != nil, !openFetched {
                 openFetched = true
                 openedThrough = UnreadAtOpen.newest(in: page.messages)
@@ -761,6 +766,7 @@ final class TranscriptStore {
         case .reconnected:
             // The server sends the one that still holds after this.
             promptSuggestion = nil
+            caughtUp = false
             resync()
             // A watched card may sit on a page older than the reload.
             for id in approvalWatchers.keys { startReads(id) }

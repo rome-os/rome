@@ -116,9 +116,10 @@ struct Composer: View {
         return !committedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasMedia || hasComments
     }
 
-    /// The suggestion, while the field offers it.
+    /// The suggestion, while the field offers it. It waits for the saved
+    /// draft, which comes back only into an empty field.
     private var offered: String? {
-        text.isEmpty && !hasDraft && !voice.active && !callHere ? suggestion : nil
+        text.isEmpty && !hasDraft && !voice.active && !callHere && (attachments?.draftSettled ?? true) ? suggestion : nil
     }
 
     private var usesRows: Bool {
@@ -422,6 +423,7 @@ struct Composer: View {
             focused: $focused,
             placeholder: hears ? String(localized: "Listening") : offered ?? placeholder,
             named: hears || offered != nil ? nil : named,
+            label: hears ? nil : placeholder,
             onPasteImages: attachments.map { attachments in
                 { providers in Task { await attachments.add(providers: providers) } }
             },

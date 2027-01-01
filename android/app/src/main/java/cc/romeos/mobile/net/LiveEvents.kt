@@ -243,6 +243,8 @@ class LiveEvents(private val api: InstanceApi, private val scope: CoroutineScope
                 }
             }
             is LiveFrame.Event -> {
+                // One on its way as the last listener left would never hear its end.
+                if (subscriptions.values.none { it.topic == frame.topic }) return
                 (frame.event as? LiveEvent.PromptSuggestion)?.let {
                     if (it.text == null) suggestions.remove(frame.topic) else suggestions[frame.topic] = it
                 }

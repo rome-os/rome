@@ -260,6 +260,39 @@ class ChatStoreTest {
         store.stop()
     }
 
+    @Test fun aSuggestionWaitsForTheNewestPageAndOneThatComesTooLateIsNotKept() = runBlocking {
+        val pageHeld = CountDownLatch(1)
+        holdPage = pageHeld
+        answer(MESSAGES, page("a"))
+        val live = LiveEvents(api(), scope)
+        val store = ChatStore("c1", api(), live, scope)
+        store.start()
+        waitFor { subscribed.any { it.contains("chat.session:c1") } }
+        val heard = CopyOnWriteArrayList<LiveEvent>()
+        val token = live.subscribe(LiveTopic.chat("c1")) { heard += it }
+        // A second topic keeps the socket's order visible once the first has no listener.
+        val other = CopyOnWriteArrayList<LiveEvent>()
+        live.subscribe("other") { other += it }
+        fun suggest(topic: String) = socket!!.send(
+            """{"type":"event","topic":"$topic","event":"prompt_suggestion","data":{"sessionId":"c1","text":"run the tests"}}""",
+        )
+        suggest("chat.session:c1")
+        waitFor { heard.isNotEmpty() }
+        // A card that waits may be on the page still being read.
+        assertNull(store.state.value.suggestion)
+        pageHeld.countDown()
+        waitFor { store.state.value.suggestion == "run the tests" }
+
+        live.unsubscribe(token)
+        store.stop()
+        suggest("chat.session:c1")
+        suggest("other")
+        waitFor { other.isNotEmpty() }
+        heard.clear()
+        live.subscribe(LiveTopic.chat("c1")) { heard += it }
+        assertTrue(heard.isEmpty())
+    }
+
     @Test fun anEditKeepsTheReplyChainInTheCachedChat() = runBlocking {
         answer(MESSAGES, json("""{"messages":[
             {"id":"reply","sessionId":"c1","role":"assistant","content":"[]","createdAt":"2026-12-17T10:00:00Z","chatThreadId":"root"}

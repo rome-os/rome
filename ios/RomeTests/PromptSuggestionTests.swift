@@ -60,6 +60,31 @@ import Testing
         #expect(heard.isEmpty)
     }
 
+    /// The server says nothing of its end to a client that left the topic.
+    @Test func oneThatComesAfterTheLastListenerLeftIsNotKept() {
+        let events = LiveEventsSocket(client: APIClient(origin: URL(string: "http://127.0.0.1:9")!, token: { nil }))
+        events.unsubscribe(events.subscribe(topic) { _ in })
+        events.handle(.event(topic: topic, .promptSuggestion(sessionId: "c", text: "run the tests")))
+        var heard = 0
+        _ = events.subscribe(topic) { event in
+            if case .promptSuggestion = event { heard += 1 }
+        }
+        #expect(heard == 0)
+    }
+
+    /// A card that waits may be on the page still being read.
+    @Test func itWaitsForTheNewestPage() async throws {
+        let backend = FakeBackend()
+        backend.stored = [try message("a", words)]
+        let store = TranscriptStore(sessionId: "c", kind: .concierge, backend: backend)
+        store.start()
+        backend.bus.emit(topic, .promptSuggestion(sessionId: "c", text: "run the tests"))
+        #expect(store.suggestion == nil)
+        for _ in 0..<100 where store.suggestion == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(store.suggestion == "run the tests")
+        store.stop()
+    }
+
     @Test func itHoldsUntilTheServerOrASendEndsIt() async throws {
         let (backend, store) = await open([try message("a", words)])
         #expect(store.suggestion == "run the tests")
@@ -69,6 +94,8 @@ import Testing
         backend.bus.emit(topic, .reconnected)
         #expect(store.suggestion == nil)
         backend.bus.emit(topic, .promptSuggestion(sessionId: "c", text: "again"))
+        #expect(store.suggestion == nil)
+        for _ in 0..<100 where store.suggestion == nil { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(store.suggestion == "again")
         store.send("something else")
         #expect(store.suggestion == nil)

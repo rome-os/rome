@@ -164,6 +164,11 @@ class ChatStore(
     private var messages: List<ChatMessage> = emptyList()
     /** What the guardian may well write next, as the server last said. */
     private var promptSuggestion: String? = null
+    /**
+     * The newest page was read since the chat opened or its socket came back. Until then a card that
+     * waits may be missing from `messages`.
+     */
+    private var caughtUp = false
     private var pending: List<PendingSend> = emptyList()
     /** The files of each pending send, by its id, so a failed send goes again whole. */
     private val pendingFiles = mutableMapOf<String, List<PickedFile>>()
@@ -485,6 +490,7 @@ class ChatStore(
                     if (merged.restarted || !_state.value.loaded || cachedIds != null) cursor = page.nextCursor
                     cachedIds = null
                     messages = merged.messages
+                    caughtUp = true
                     if (thread?.catchUp(page.messages) == true) loadThread(ThreadFocus.Side.After, reconcile = true)
                     if (openRead != null && !openFetched) {
                         openFetched = true
@@ -1311,6 +1317,7 @@ class ChatStore(
             LiveEvent.Reconnected -> {
                 // The server sends the one that still holds after this.
                 promptSuggestion = null
+                caughtUp = false
                 publish { it }
                 reconnects.value++
                 refresh()
@@ -1354,7 +1361,7 @@ class ChatStore(
         pending = pending.filter { it.id !in stored }
         pendingFiles.keys.retainAll(pending.map { it.id }.toSet())
         val rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge, unreadFrom = unread?.firstId)
-        val suggestion = promptSuggestion?.takeUnless { Transcript.waitsOnGuardian(messages) }
+        val suggestion = promptSuggestion?.takeIf { caughtUp && !Transcript.waitsOnGuardian(messages) }
         _state.update { now ->
             change(now).copy(rows = rows, unread = unread, thread = threadView(rows), suggestion = suggestion)
         }

@@ -380,8 +380,11 @@ final class LiveEventsSocket: LiveEventSource {
                 if owed { subscription.handler(.reconnected) } else if first { subscription.handler(.subscribed) }
             }
         case .event(let topic, let event):
+            let listeners = subscriptions.values.filter { $0.topic == topic }
+            // One on its way as the last listener left would never hear its end.
+            guard !listeners.isEmpty else { return }
             if case .promptSuggestion(_, let text) = event { suggestions[topic] = text == nil ? nil : event }
-            for subscription in subscriptions.values where subscription.topic == topic {
+            for subscription in listeners {
                 subscription.handler(event)
             }
         }
