@@ -52,7 +52,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { z } from "zod";
-import type { MessageWritingEvent } from "@rome/api-types/concierge";
+import type { MessageWritingEvent, PromptSuggestionEvent } from "@rome/api-types/concierge";
 import { AgentAvatar } from "@/components/chat/AgentAvatar";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -84,6 +84,7 @@ import {
   buildChatView,
   buildRows,
   currentReplyMessages,
+  isAwaitingApproval,
   isAwaitingGuardian,
   isLockedByCard,
   isLastTurnFailed,
@@ -107,6 +108,7 @@ import type {
 } from "@rome/api-types/trace-segments";
 import { useStableMap } from "@/hooks/use-stable-map";
 import { HOLD_STICK_EVENT, useStickToBottom } from "@/hooks/use-stick-to-bottom";
+import { waitingTaskCardMessages } from "@/components/chat/waiting-task-cards";
 import { ChatPendingCardJump, ConciergeCardJump } from "@/components/chat/ChatPendingCardJump";
 import {
   CHAT_PAGE_SIZE,
@@ -365,6 +367,12 @@ const messageWritingSchema: z.ZodType<MessageWritingEvent> = z.object({
   writing: z.boolean(),
 });
 
+/** What the user may well write next (`prompt_suggestion`). */
+const promptSuggestionSchema: z.ZodType<PromptSuggestionEvent> = z.object({
+  sessionId: z.string(),
+  text: z.string().nullable(),
+});
+
 interface ChatSessionEventsProps {
   sessionId: string;
   /** A live message; `rewritten` when the server rewrote one in place. */
@@ -379,6 +387,7 @@ interface ChatSessionEventsProps {
   onSessionRunning: (event: z.infer<typeof sessionRunningSchema>) => void;
   /** How the running turn shows the typing dots changed. */
   onMessageWriting?: (event: MessageWritingEvent) => void;
+  onPromptSuggestion?: (event: PromptSuggestionEvent) => void;
   onReconnect: (sessionId: string) => void;
 }
 
@@ -391,6 +400,7 @@ function ChatSessionEvents({
   onSessionName,
   onSessionRunning,
   onMessageWriting,
+  onPromptSuggestion,
   onReconnect,
 }: ChatSessionEventsProps) {
   useLiveEvents(
@@ -432,6 +442,12 @@ function ChatSessionEvents({
         schema: messageWritingSchema,
         fn: (event) => {
           if (event.sessionId === sessionId) onMessageWriting?.(event);
+        },
+      },
+      prompt_suggestion: {
+        schema: promptSuggestionSchema,
+        fn: (event) => {
+          if (event.sessionId === sessionId) onPromptSuggestion?.(event);
         },
       },
     },
@@ -740,6 +756,7 @@ export function Chat({
       setLiveWriting((prev) => new Map(prev).set(event.sessionId, event)),
     [],
   );
+  const [promptSuggestion, setPromptSuggestion] = useState<PromptSuggestionEvent | null>(null);
   // Task cards' questions and approvals live events settled since the
   // messages loaded. A reconnect reloads the messages, which carry them.
   const [liveCards, setLiveCards] = useState<LiveTaskCards>(new Map());
@@ -2274,6 +2291,7 @@ export function Chat({
       setLiveReactions(new Map());
       setLiveStatuses(new Map());
       setLiveCards(new Map());
+      setPromptSuggestion(null);
       // The word before the drop may be stale; the server replays the latest
       // to the new subscription.
       setLiveWriting((prev) => {
@@ -2316,6 +2334,8 @@ export function Chat({
       immediateInputId?: string,
     ): Promise<void> => {
       setStreamError(null);
+      // The composer empties at once, and the server ends the suggestion only later.
+      setPromptSuggestion(null);
       // Sending re-engages stickiness so the user follows their own message and
       // the reply, even if they'd scrolled up to read history.
       scrollToBottom("auto");
@@ -2843,6 +2863,20 @@ export function Chat({
   }, [streamingSessionsRef, endSessionStream, loadMessages, t]);
 
   const displayedStreaming = isActiveSessionStreaming;
+  const cardWaits = useMemo(
+    () =>
+      isAwaitingApproval(view) || waitingTaskCardMessages(view.displayMessages, liveCards).size > 0,
+    [view, liveCards],
+  );
+  const suggestion =
+    promptSuggestion?.sessionId === mainSessionId &&
+    !cardWaits &&
+    !displayedStreaming &&
+    !awaitingGuardian &&
+    !lockedByCard &&
+    !chain.focus
+      ? promptSuggestion?.text
+      : null;
 
   // The grouped speaker rows. Memoized so a streaming turn never rebuilds the
   // transcript. runningTurnId and isStreaming change only at turn boundaries,
@@ -3573,6 +3607,7 @@ export function Chat({
             onSessionName={handleSessionName}
             onSessionRunning={handleSessionRunning}
             onMessageWriting={handleMessageWriting}
+            onPromptSuggestion={setPromptSuggestion}
             onReconnect={handleSessionEventsReconnect}
           />
         ))}
@@ -3887,6 +3922,7 @@ export function Chat({
                         }
                         boxClassName="rounded-16 border border-border bg-surface/95 p-2 shadow-10 backdrop-blur-md supports-[backdrop-filter]:bg-surface/80"
                         placeholder={chain.focus ? t("composer.placeholderInThread") : undefined}
+                        suggestion={suggestion}
                         onSend={handleComposerSend}
                         isStreaming={displayedStreaming}
                         onStop={stopComposerTurn}
@@ -3905,6 +3941,7 @@ export function Chat({
                         // outside it; this mount adds the floating blur/translucency.
                         boxClassName="rounded-16 border border-border bg-surface/95 p-4 shadow-10 backdrop-blur-md supports-[backdrop-filter]:bg-surface/80"
                         placeholder={chain.focus ? t("composer.placeholderInThread") : undefined}
+                        suggestion={suggestion}
                         onSend={handleComposerSend}
                         // A draft picks the session's project, model, and agent.
                         // A session keeps its project and agent, and its model

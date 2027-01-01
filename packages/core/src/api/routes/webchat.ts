@@ -47,6 +47,7 @@ import type {
   ChatPendingChecksResponse,
   ConciergeMessageStatus,
   MessageWritingEvent,
+  PromptSuggestionEvent,
 } from "@rome/api-types/concierge";
 import { randomBytes, randomUUID } from "node:crypto";
 import { v7 as uuidv7 } from "uuid";
@@ -1444,8 +1445,42 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const notifyTurn = (sessionId: string, change: { toolOnly?: boolean } = {}): void => {
     for (const listener of turnListeners) listener(sessionId, change);
   };
+  /** Each chat's prompt suggestion, while it holds. */
+  const promptSuggestions = new Map<string, string>();
+  const suggestionListeners = new Set<(event: PromptSuggestionEvent) => void>();
+  const setPromptSuggestion = (sessionId: string, text: string): void => {
+    promptSuggestions.set(sessionId, text);
+    for (const listener of suggestionListeners) listener({ sessionId, text });
+  };
+  /** The turn each chat is being given a suggestion after, until the chat moves on. */
+  const suggestingAfter = new Map<string, AgentTurnHandle>();
+  /** Turns already asked about, as every input that joined a turn resolves to the same one. */
+  const suggestedTurns = new WeakSet<AgentTurnHandle>();
+  const dropPromptSuggestion = (sessionId: string): void => {
+    suggestingAfter.delete(sessionId);
+    if (!promptSuggestions.delete(sessionId)) return;
+    for (const listener of suggestionListeners) listener({ sessionId, text: null });
+  };
+  /** Suggests what to write after `turn`, once the chat has said all of it. */
+  const suggestAfter = async (
+    sessionId: string,
+    session: AgentSession,
+    turn: AgentTurnHandle,
+  ): Promise<void> => {
+    if (suggestedTurns.has(turn)) return;
+    suggestedTurns.add(turn);
+    await turn.ended();
+    await streamsByTurnId.get(turn.id)?.onFinish;
+    if (isSessionRunning(sessionId)) return;
+    suggestingAfter.set(sessionId, turn);
+    const text = await session.suggestNextInput?.(turn.id);
+    if (suggestingAfter.get(sessionId) !== turn) return;
+    suggestingAfter.delete(sessionId);
+    if (text) setPromptSuggestion(sessionId, text);
+  };
   const notifyRunning = (sessionId: string): void => {
     const event = { sessionId, running: isSessionRunning(sessionId) };
+    if (event.running) dropPromptSuggestion(sessionId);
     if (event.running) runningSessions.add(sessionId);
     else runningSessions.delete(sessionId);
     for (const listener of runningListeners) listener(event);
@@ -1468,6 +1503,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     (activeStreams.get(sessionId) ?? []).find(
       (stream) => !stream.finished && stream.timing?.start.messageKey === messageKey,
     );
+  deps.webchatRepo.onMessageInserted((message) => {
+    if (message.role === "user" || message.role === "assistant") {
+      dropPromptSuggestion(message.sessionId);
+    }
+  });
   // A quiet turn shows once it says something.
   deps.webchatRepo.onMessageInserted((message) => {
     if (message.role !== "assistant") return;
@@ -1572,6 +1612,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       const event = !stream.finished ? writingEventOf(stream) : null;
       if (event) writingListener(event);
     }
+    const suggestionListener = (event: PromptSuggestionEvent) => {
+      if (event.sessionId === sessionId) emit("prompt_suggestion", event);
+    };
+    suggestionListeners.add(suggestionListener);
+    const suggested = promptSuggestions.get(sessionId);
+    if (suggested) suggestionListener({ sessionId, text: suggested });
     // A message arrives as a page would hand it out: a task card with its
     // card, and a message in a chat thread with its thread and the thread's
     // name. Nothing places it later. One queue keeps the order they were said in.
@@ -1616,6 +1662,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     return () => {
       runningListeners.delete(runningListener);
       writingListeners.delete(writingListener);
+      suggestionListeners.delete(suggestionListener);
       unsubscribeOutputs();
       unsubscribeMessages();
       unsubscribeUpdates();
@@ -3722,6 +3769,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // goes with the chat in the delete's own transaction.
     if (deps.concierge) await deps.concierge.endTaskChat(sessionId, "deleted");
     else await deps.webchatRepo.deleteSession(sessionId);
+    dropPromptSuggestion(sessionId);
     // A held conversation goes with its chat.
     await deps.chatProviders?.release(sessionId);
     // Told after the delete, as an archive is, so the activity reads the
@@ -5401,6 +5449,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         inputState: existing.inputState,
       });
     }
+    // The owner's input announces no insert, and its turn may start late or never.
+    dropPromptSuggestion(sessionId);
     logInboundMessage({
       channel: "webchat",
       threadId: sessionId,
@@ -6101,6 +6151,17 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // The turn this input started gets its stream here, and so does one a
     // queued input starts later. A turn it was folded or steered into has one.
     said.onTurn?.(receipt.turn);
+    // A turn no person asked for, such as a task's report, suggests nothing.
+    if (!saidBy && !said.taskInput) {
+      void receipt.turn
+        .then((turn) => suggestAfter(sessionId, agentSess, turn))
+        .catch((error: unknown) =>
+          log.warn("no prompt suggestion", {
+            sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+    }
     const attached = receipt.turn.then((handle) => {
       // A turn that already has a stream, such as a continuation a backend
       // task runs and a message was steered into, saves and says its reply

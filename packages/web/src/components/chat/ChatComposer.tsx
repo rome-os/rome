@@ -51,6 +51,11 @@ import { useChatDraft, useSaveDraftField } from "./composer/use-chat-draft";
 import { AgentMentionMenu } from "./composer/AgentMentionMenu";
 import { ModelSelectorMenu } from "./composer/ModelSelectorMenu";
 import { TaskRunsAt } from "./composer/TaskRunsAt";
+import {
+  PromptSuggestion,
+  SUGGESTED_PLACEHOLDER,
+  usePromptSuggestion,
+} from "./composer/prompt-suggestion";
 import { PendingUploadsList } from "./composer/PendingUploadsList";
 import { uploadsTooLarge, usePendingAttachments } from "./composer/use-pending-attachments";
 import { ReasoningEffortMenu } from "./composer/ReasoningEffortMenu";
@@ -244,6 +249,8 @@ export interface ChatComposerProps {
   textOnly?: boolean;
   // Replaces the default placeholder.
   placeholder?: string;
+  /** What the user may well write next, for the empty field to offer. */
+  suggestion?: string | null;
   // Called when the user submits. The composer clears text immediately but
   // keeps uploading attachments visible until this promise settles. If it
   // rejects, the submitted inputs remain available for a retry.
@@ -301,6 +308,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     boxClassName,
     textOnly: plainText = false,
     placeholder,
+    suggestion,
     onSend,
   },
   ref,
@@ -958,10 +966,27 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     [inputText, mentionPicker.token, closeMentionPicker],
   );
 
+  const hasContent =
+    Boolean(inputText.trim()) ||
+    pendingUploads.length > 0 ||
+    Boolean(draftSkill) ||
+    Boolean(replyDraft?.comments?.length);
+  const suggested = usePromptSuggestion({
+    textareaRef,
+    suggestion,
+    idle:
+      !hasContent &&
+      !inputText &&
+      !replyDraft?.target &&
+      !uploadInFlight &&
+      !voice.active &&
+      !locked,
+  });
+
   // Stop is not bound to Enter, so it cannot race a finishing stream.
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) =>
     handleFieldKeyDown(e, {
-      menus: [skillPicker, mentionPicker],
+      menus: [skillPicker, mentionPicker, suggested],
       replyDraft,
       enterSends: !coarsePointer,
       voice,
@@ -979,11 +1004,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     ? t("composer.sendWhileRunningTitle")
     : t("composer.sendTitle");
   const showCancelUpload = uploadInFlight;
-  const hasContent =
-    Boolean(inputText.trim()) ||
-    pendingUploads.length > 0 ||
-    Boolean(draftSkill) ||
-    Boolean(replyDraft?.comments?.length);
   const tapSlot = useSlotTap();
   const cancelUploadLabel = t("composer.cancelUpload");
 
@@ -1097,6 +1117,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                         onKeyDown={handleKeyDown}
                         onPaste={handlePaste}
                         placeholder={
+                          suggested.text ??
                           placeholder ??
                           (pendingUploads.length > 0
                             ? t("composer.placeholderWithUploads")
@@ -1105,7 +1126,10 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                               }))
                         }
                         rows={1}
-                        className="block w-full resize-none border-0 bg-transparent text-composer text-foreground placeholder:text-subtle-foreground focus:outline-none focus:ring-0"
+                        className={cn(
+                          "block w-full resize-none border-0 bg-transparent text-composer text-foreground placeholder:text-subtle-foreground focus:outline-none focus:ring-0",
+                          suggested.text && SUGGESTED_PLACEHOLDER,
+                        )}
                         style={{
                           minHeight: TEXTAREA_MIN_HEIGHT,
                           maxHeight: `${textareaMaxHeight}px`,
@@ -1118,6 +1142,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                       />
                     }
                   />
+                  <PromptSuggestion text={suggested.text} />
                   <VoiceInputSpokenText textareaRef={textareaRef} preview={voice.preview} />
                 </div>
               }

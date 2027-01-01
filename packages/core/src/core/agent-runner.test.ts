@@ -2926,6 +2926,59 @@ describe("AgentRunner", () => {
       await manager.shutdown();
     });
 
+    it("suggests the next input after the last answered turn only, in a dashboard chat", async () => {
+      const asked: (true | undefined)[] = [];
+      let suggestion: () => Promise<string | null> = async () => "run the tests";
+      const provider: ModelProvider = {
+        id: "anthropic",
+        builtinTools: new Set(),
+        async openSession(params) {
+          asked.push(params.config.suggestsNextInput);
+          return {
+            ...createSessionFromRun(
+              "anthropic",
+              async function* ({ prompt }) {
+                if (prompt.includes("fail")) yield { type: "error", error: "no" };
+                else yield { type: "result", content: "ok" };
+              },
+              params,
+            ),
+            nextInputSuggestion: () => suggestion(),
+          };
+        },
+      };
+      const manager = createSessions(
+        managerDeps(createTestModelResolver({ providers: [provider] })),
+        { keepAliveAcrossTurns: true },
+      );
+      const chatOn = (channel: string) =>
+        manager.open(
+          { agentName: "test-main", channelThreadKey: `${channel}:suggests` },
+          { threadContext: { channel, threadId: "suggests", romeSessionId: "suggests" } },
+        );
+      const session = await chatOn("webchat");
+      const run = async (prompt: string) => {
+        const turn = await session.submit({ prompt }, { priority: "after" }).turn;
+        await collectMessages(turn.events());
+        return turn.id;
+      };
+      const first = await run("one");
+      expect(await session.suggestNextInput!(first)).toBe("run the tests");
+      let answer!: (text: string) => void;
+      suggestion = () => new Promise((resolve) => (answer = resolve));
+      const late = session.suggestNextInput!(first);
+      const second = await run("two");
+      answer("about turn one");
+      expect(await late).toBeNull();
+      suggestion = async () => "ship it";
+      expect(await session.suggestNextInput!(first)).toBeNull();
+      expect(await session.suggestNextInput!(second)).toBe("ship it");
+      expect(await session.suggestNextInput!(await run("fail"))).toBeNull();
+      await chatOn("telegram");
+      expect(asked).toEqual([true, undefined]);
+      await manager.shutdown();
+    });
+
     it("opens each turn with Rome's own headers, read again only when they change", async () => {
       const prompts: string[] = [];
       const provider: ModelProvider = {

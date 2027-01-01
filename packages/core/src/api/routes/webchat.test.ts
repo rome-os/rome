@@ -875,12 +875,14 @@ describe("Webchat API", () => {
         throw error;
       },
     );
+    const suggestNextInput = rs.fn(async () => null);
     const agent: AgentSession = {
       selectModel: () => {},
       release: () => {},
       key: { agentName: "main", channelThreadKey: "webchat:test" },
       sessionId: "agent-session",
       status: "running",
+      suggestNextInput,
       runningTurn: testTurnHandle({ turnId: "input-turn", events: (async function* () {})() }),
       submit: (input, { priority, ...options } = {}) => {
         if (!input.inputId || priority === "after")
@@ -958,6 +960,10 @@ describe("Webchat API", () => {
     } finally {
       finish();
     }
+    // Both messages were answered by one turn, so it is asked about once.
+    await rs.waitFor(() => expect(suggestNextInput).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(suggestNextInput).toHaveBeenCalledExactlyOnceWith("input-turn");
   });
 
   it("keeps one stream for a backend continuation a message is steered into", async () => {
@@ -9916,6 +9922,130 @@ describe("Webchat API", () => {
         ),
       ).toBe(true);
       stop();
+    });
+
+    describe("prompt suggestion", () => {
+      const open = async (
+        suggestNextInput: () => Promise<string | null>,
+        opening: () => Promise<void> = async () => {},
+      ) => {
+        let turns = 0;
+        const session = (key: AgentSessionKey): FakeSession => ({
+          key,
+          sessionId: "agent-session",
+          status: "idle",
+          startTurn: () =>
+            testTurnHandle({
+              turnId: `turn-${++turns}`,
+              turnContext: otelContext.active(),
+              events: (async function* () {
+                yield { type: "result" as const, content: "Done." };
+              })(),
+            }),
+          suggestNextInput,
+          onStatusChange: () => () => {},
+          stop: async () => {},
+          close: async () => {},
+        });
+        deps.agentSessionManager = fakeSessionManager(async (key) => {
+          await opening();
+          return session(key);
+        });
+        const sessionId = "sess-suggestion";
+        await deps.webchatRepo.createSession(sessionId, "Suggestion");
+        const { routes, runtime } = createWebchatRuntime(deps);
+        const follow = () => {
+          const told: unknown[] = [];
+          runtime.subscribeSessionEvents(sessionId, (event, data) => {
+            if (event === "prompt_suggestion") told.push((data as { text: unknown }).text);
+          });
+          return told;
+        };
+        const send = (body: Record<string, unknown>) =>
+          runWithSessionActor({ kind: "guardian", userId: "seat", via: "loopback" }, () =>
+            routes.request(`/chat/sessions/${sessionId}/turns`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+            }),
+          );
+        const remove = () =>
+          runWithSessionActor({ kind: "guardian", userId: "seat", via: "loopback" }, () =>
+            routes.request(`/chat/sessions/${sessionId}`, { method: "DELETE" }),
+          );
+        return { follow, send, remove };
+      };
+
+      it("follows the reply to a person, and goes with the next message", async () => {
+        const suggestions = ["run the tests", null];
+        const { follow, send } = await open(async () => suggestions.shift() ?? null);
+        const told = follow();
+        expect((await send({ text: "fix it" })).status).toBe(200);
+        await rs.waitFor(() => expect(told).toEqual(["run the tests"]));
+        // A page opened later gets it at once.
+        expect(follow()).toEqual(["run the tests"]);
+        await send({ text: "thanks" });
+        await rs.waitFor(() => expect(suggestions).toEqual([]));
+        expect(told).toEqual(["run the tests", null]);
+        expect(follow()).toEqual([]);
+      });
+
+      it("is not offered when a message reaches the chat while the model still writes it", async () => {
+        let write!: (text: string) => void;
+        const suggest = rs.fn(() => new Promise<string>((resolve) => (write = resolve)));
+        const { follow, send } = await open(suggest);
+        const told = follow();
+        await send({ text: "fix it" });
+        await rs.waitFor(() => expect(suggest).toHaveBeenCalledOnce());
+        await deps.webchatRepo.addSentMessage(
+          "brief",
+          "sess-suggestion",
+          [{ type: "text", content: "Your flight moved." }],
+          null,
+        );
+        write("run the tests");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(told).toEqual([]);
+        expect(follow()).toEqual([]);
+      });
+
+      it("goes once the next message is recorded, before its session opens", async () => {
+        let opens = 0;
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        const { follow, send } = await open(
+          async () => "run the tests",
+          async () => {
+            if (++opens > 1) await held;
+          },
+        );
+        const told = follow();
+        await send({ text: "fix it" });
+        await rs.waitFor(() => expect(told).toEqual(["run the tests"]));
+        const sent = send({ text: "thanks" });
+        await rs.waitFor(() => expect(told).toEqual(["run the tests", null]));
+        release();
+        await sent;
+      });
+
+      it("goes with its chat", async () => {
+        const { follow, send, remove } = await open(async () => "run the tests");
+        const told = follow();
+        await send({ text: "fix it" });
+        await rs.waitFor(() => expect(told).toEqual(["run the tests"]));
+        expect((await remove()).status).toBe(200);
+        expect(told).toEqual(["run the tests", null]);
+      });
+
+      it("is not asked for after a turn no person asked for", async () => {
+        const suggest = rs.fn(async () => "run the tests");
+        const { follow, send } = await open(suggest);
+        const told = follow();
+        expect((await send({ text: "task ended", automatedSource: "cron" })).status).toBe(200);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(suggest).not.toHaveBeenCalled();
+        expect(told).toEqual([]);
+      });
     });
 
     it("tells an open chat its outputs changed once a turn records one", async () => {

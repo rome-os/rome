@@ -34,6 +34,7 @@ import {
 import { ComposerAddMenu } from "./ComposerAddMenu";
 import { ReplyBar } from "../reply/ReplyBar";
 import { carriesFiles, useReplyDraft } from "../reply/reply-draft";
+import { PromptSuggestion, SUGGESTED_PLACEHOLDER, usePromptSuggestion } from "./prompt-suggestion";
 import { PendingUploadsList } from "./PendingUploadsList";
 import { uploadsTooLarge, usePendingAttachments } from "./use-pending-attachments";
 import { useFittedPlaceholder } from "./use-fitted-placeholder";
@@ -65,6 +66,8 @@ export interface ConciergeComposerProps {
   chatName?: string | null;
   /** Replaces the default or topic placeholder while a chain is in focus. */
   placeholder?: string;
+  /** What the user may well write next, for the empty field to offer. */
+  suggestion?: string | null;
   /** The chat whose draft the field keeps. A topic chat not started yet, one with `startChat`, keeps its draft as the new topic's. */
   chatId?: string | null;
   /** What a voice conversation has heard of the guardian and not sent yet, empty once sent. */
@@ -111,6 +114,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       streamError,
       chatName,
       placeholder,
+      suggestion,
       chatId,
       onVoiceHeard,
       onVoiceTurn,
@@ -413,6 +417,17 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       pendingUploads.length === 0 &&
       !draftSkill &&
       !replyDraft?.comments?.length;
+    const suggested = usePromptSuggestion({
+      textareaRef,
+      suggestion,
+      idle:
+        empty &&
+        !field.value &&
+        !replyDraft?.target &&
+        !uploadInFlight &&
+        !voice.active &&
+        !conversation.active,
+    });
     // Send's place, at the row's end, holds Send once there is something to
     // send, during a voice conversation too, or Stop while a turn runs.
     const tapSlot = useSlotTap();
@@ -543,7 +558,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                       onInput={(event) => clampTextareaHeight(event.currentTarget)}
                       onKeyDown={(event) =>
                         handleFieldKeyDown(event, {
-                          menus: [skillPicker, deviceMention],
+                          menus: [skillPicker, deviceMention, suggested],
                           replyDraft,
                           enterSends: !coarsePointer,
                           voice,
@@ -554,13 +569,17 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                         if (!textOnly) pasteFiles(event, addPendingFiles);
                       }}
                       placeholder={
+                        suggested.text ??
                         placeholder ??
                         (pendingUploads.length > 0
                           ? t("composer.placeholderWithUploads")
                           : (namedPlaceholder ?? t("concierge.placeholder")))
                       }
                       rows={1}
-                      className="relative block w-full resize-none border-0 bg-transparent text-composer text-foreground placeholder:truncate placeholder:text-subtle-foreground focus:outline-none"
+                      className={cn(
+                        "relative block w-full resize-none border-0 bg-transparent text-composer text-foreground placeholder:truncate placeholder:text-subtle-foreground focus:outline-none",
+                        suggested.text && SUGGESTED_PLACEHOLDER,
+                      )}
                       style={{
                         minHeight: "1lh",
                         maxHeight: `${TEXTAREA_MAX_HEIGHT}px`,
@@ -568,6 +587,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                       disabled={uploadInFlight}
                       readOnly={voice.active}
                     />
+                    <PromptSuggestion text={suggested.text} />
                   </div>
                 }
               />

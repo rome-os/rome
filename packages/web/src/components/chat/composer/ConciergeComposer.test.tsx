@@ -92,6 +92,28 @@ describe("ConciergeComposer", () => {
     expect(screen.getByPlaceholderText("Message in Lisbon flights")).toBeTruthy();
   });
 
+  it("offers a suggestion that Tab or the right arrow puts in the empty field, and never sends", async () => {
+    const { onSend } = renderComposer({ suggestion: "run the tests" });
+    const box = screen.getByPlaceholderText("run the tests") as HTMLTextAreaElement;
+    const offered = () => document.querySelector("[data-prompt-suggestion]");
+    expect(offered()?.textContent).toBe("run the testsTab");
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
+    expect(box.value).toBe("");
+    fireEvent.change(box, { target: { value: "no" } });
+    expect(offered()).toBeNull();
+    fireEvent.keyDown(box, { key: "Tab" });
+    expect(box.value).toBe("no");
+    for (const key of ["Tab", "ArrowRight"]) {
+      fireEvent.change(box, { target: { value: "" } });
+      expect(offered()).not.toBeNull();
+      fireEvent.keyDown(box, { key });
+      await waitFor(() => expect(box.value).toBe("run the tests"));
+      expect(offered()).toBeNull();
+    }
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
   it("keeps the plain placeholder without a chat name", () => {
     renderComposer({ chatName: null });
     expect(screen.getByPlaceholderText("Message")).toBeTruthy();

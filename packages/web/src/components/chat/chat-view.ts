@@ -169,6 +169,17 @@ export function isLockedByCard(
   return openCards(view, runningTurnId).some((card) => card.render.requiresCard === true);
 }
 
+/** Whether an approval in the chat is undecided. Unlike a card, one outlives its turn. */
+export function isAwaitingApproval(view: Pick<ChatView, "displayMessages">): boolean {
+  return view.displayMessages.some(
+    (message) =>
+      message.role === "assistant" &&
+      parseMessageEntries(message).some(
+        (part) => part.type === "approval_card" && part.status === "pending",
+      ),
+  );
+}
+
 type PendingCard = Extract<TranscriptPart, { type: "pending_interaction" }>;
 
 // The unanswered cards of the latest turn, in the window

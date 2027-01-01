@@ -87,7 +87,16 @@ function defaultReconnectDelayMs(attempt: number): number {
 // a later socket resyncs it.
 const RESYNC_GENERATION = 0;
 
+/**
+ * Events that say what holds now, which the server sends again to a new
+ * subscription. A listener that joins a topic already subscribed gets the
+ * latest of each from the client.
+ */
+const HELD_EVENTS: ReadonlySet<string> = new Set(["prompt_suggestion"]);
+
 interface TopicEntry {
+  /** The latest of each of `HELD_EVENTS` on this socket. */
+  held: Map<string, unknown>;
   // The socket generation each listener last saw a `subscribed` ack on, or
   // null before its first one. An ack on a newer generation is a reconnect.
   listeners: Map<LiveTopicListener, number | null>;
@@ -182,7 +191,7 @@ export class LiveEventsClient {
   subscribe(topic: string, listener: LiveTopicListener): () => void {
     let entry = this.topics.get(topic);
     if (!entry) {
-      entry = { listeners: new Map(), state: "idle" };
+      entry = { held: new Map(), listeners: new Map(), state: "idle" };
       this.topics.set(topic, entry);
     }
     entry.listeners.set(
@@ -193,6 +202,13 @@ export class LiveEventsClient {
           ? RESYNC_GENERATION
           : null,
     );
+    if (entry.held.size > 0) {
+      const joined = entry;
+      queueMicrotask(() => {
+        if (!joined.listeners.has(listener)) return;
+        for (const [event, data] of joined.held) listener.onEvent(event, data);
+      });
+    }
     this.clearIdleTimer();
     if (entry.state === "idle" || entry.state === "rejected") {
       if (this.socketOpen) this.sendSubscribe(topic, entry);
@@ -313,6 +329,7 @@ export class LiveEventsClient {
         else listener.onSubscribed?.();
       }
     } else if (message.type === "event") {
+      if (HELD_EVENTS.has(message.event)) entry.held.set(message.event, message.data);
       for (const listener of [...entry.listeners.keys()]) {
         listener.onEvent(message.event, message.data);
       }
@@ -332,7 +349,10 @@ export class LiveEventsClient {
     this.clearStableTimer();
     this.socket = null;
     this.socketOpen = false;
-    for (const entry of this.topics.values()) entry.state = "idle";
+    for (const entry of this.topics.values()) {
+      entry.state = "idle";
+      entry.held.clear();
+    }
     if (this.transport === "fallback") {
       this.scheduleReprobe();
       return;

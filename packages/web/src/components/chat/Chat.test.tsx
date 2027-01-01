@@ -498,6 +498,7 @@ rs.mock("@/components/chat/composer/ConciergeComposer", () => ({
       onStop?: () => void;
       chatName?: string | null;
       placeholder?: string;
+      suggestion?: string | null;
       onVoiceHeard?: (text: string) => void;
       onVoiceTurn?: (text: string, inputId: string) => void;
       onVoiceStopped?: (reason: "chat-refused") => void;
@@ -523,6 +524,7 @@ rs.mock("@/components/chat/composer/ConciergeComposer", () => ({
         data-streaming={props.isStreaming ? "true" : "false"}
         data-chat-name={props.chatName ?? ""}
         data-placeholder={props.placeholder ?? ""}
+        data-suggestion={props.suggestion ?? ""}
       >
         <button
           type="button"
@@ -1648,6 +1650,50 @@ describe("Chat session events", () => {
     rs.mocked(listSessionMessages).mockClear();
     act(() => source.emitLifecycle("error", MockEventSource.CLOSED));
     await waitFor(() => expect(listSessionMessages).toHaveBeenCalledOnce());
+  });
+
+  it("hands the composer the suggested next message until it no longer holds", async () => {
+    rs.stubGlobal("EventSource", MockEventSource as unknown as typeof EventSource);
+    // No turn runs: a suggestion waits for the reply to end.
+    rs.mocked(listSessionTurns).mockResolvedValueOnce([]);
+    renderChat(<Chat sessionId="concierge" variant="concierge" />);
+    await waitFor(() => expect(chatEvents()).toBeTruthy());
+    const source = chatEvents()!;
+    const offered = () => screen.getByTestId("chat-composer").getAttribute("data-suggestion");
+    const tell = (text: string | null) =>
+      act(() => source.emit("prompt_suggestion", { sessionId: "concierge", text }));
+    tell("run the tests");
+    await waitFor(() => expect(offered()).toBe("run the tests"));
+    const card = { kind: "question", id: "q1", messageId: "m1", render: null, since: 0 };
+    act(() =>
+      source.emit("message_insert", {
+        id: "waits",
+        sessionId: "concierge",
+        turnId: null,
+        role: "assistant",
+        content: JSON.stringify([
+          { type: "task_chat", chatId: "t1", title: "Trip", card: { ...card, expired: false } },
+        ]),
+        createdAt: "2026-10-27T12:00:00.000Z",
+      }),
+    );
+    await waitFor(() => expect(offered()).toBe(""));
+    act(() =>
+      source.emit("chat_card_settled", {
+        sessionId: "concierge",
+        card: { ...card, expired: true },
+      }),
+    );
+    await waitFor(() => expect(offered()).toBe("run the tests"));
+    tell(null);
+    await waitFor(() => expect(offered()).toBe(""));
+    // A send ends it before the server has answered.
+    tell("merge it");
+    await waitFor(() => expect(offered()).toBe("merge it"));
+    rs.mocked(postSessionTurn).mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.click(screen.getByTestId("concierge-send-button"));
+    await waitFor(() => expect(postSessionTurn).toHaveBeenCalled());
+    expect(offered()).toBe("");
   });
 
   it("drops the typing word it held when the session event stream reconnects", async () => {

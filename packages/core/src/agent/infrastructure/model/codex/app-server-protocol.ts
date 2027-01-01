@@ -298,6 +298,21 @@ export interface TurnSteerParams {
   input: UserInput[];
 }
 
+/** One reply from the thread's model after its last turn, kept out of its history. */
+export interface ThreadSampleParams {
+  threadId: string;
+  expectedTurnId: string;
+  prompt: string;
+  effort?: string;
+}
+
+export interface ThreadSampleResponse {
+  text: string | null;
+  inputTokens: number | null;
+  cachedInputTokens: number | null;
+  outputTokens: number | null;
+}
+
 export interface TurnInterruptParams {
   threadId: string;
   turnId: string;
@@ -315,6 +330,7 @@ export const Method = {
   threadResume: "thread/resume",
   threadFork: "thread/fork",
   threadRevert: "thread/revert",
+  threadSample: "thread/sample",
   threadTurnsList: "thread/turns/list",
   threadUnsubscribe: "thread/unsubscribe",
   turnStart: "turn/start",

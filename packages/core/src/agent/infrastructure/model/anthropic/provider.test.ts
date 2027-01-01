@@ -254,6 +254,54 @@ describe("AnthropicProvider", () => {
     await session.close();
   });
 
+  it("answers a turn's suggested next input, and null once the next input is sent", async () => {
+    const a = "00000000-0000-4000-8000-000000000001";
+    const b = "00000000-0000-4000-8000-000000000002";
+    queryMock.mockImplementation(({ prompt }) => ({
+      async *[Symbol.asyncIterator]() {
+        const inputs = prompt[Symbol.asyncIterator]();
+        for (const uuid of [a, b]) {
+          const input = (await inputs.next()).value;
+          yield { ...input, isReplay: true };
+          yield {
+            type: "result",
+            subtype: "success",
+            result: uuid,
+            num_turns: 1,
+            user_message_uuids: [uuid],
+          };
+          if (uuid === a) yield { type: "prompt_suggestion", suggestion: "run the tests" };
+        }
+        await inputs.next();
+      },
+      close: rs.fn(),
+    }));
+    const session = await new AnthropicProvider().openSession(
+      buildParams({ config: { suggestsNextInput: true } }),
+    );
+    expect(queryMock.mock.calls.at(-1)![0].options.promptSuggestions).toBe(true);
+    const events = session.events[Symbol.asyncIterator]();
+    const turnEnds = async () => {
+      while (((await events.next()).value as ModelSessionEvent).type !== "result");
+    };
+    await session.sendUserInput({ text: "first", inputId: a });
+    await turnEnds();
+    expect(await session.nextInputSuggestion!()).toBe("run the tests");
+    await session.sendUserInput({ text: "second", inputId: b });
+    await turnEnds();
+    const unanswered = session.nextInputSuggestion!();
+    await session.close();
+    expect(await unanswered).toBeNull();
+  });
+
+  it("asks Claude for no suggestions unless the session wants them", async () => {
+    mockQuery([]);
+    const session = await new AnthropicProvider().openSession(buildParams());
+    expect(queryMock.mock.calls.at(-1)![0].options).not.toHaveProperty("promptSuggestions");
+    expect(await session.nextInputSuggestion!()).toBeNull();
+    await session.close();
+  });
+
   it("marks a boundary-consumed steer without creating another native turn", async () => {
     const a = "00000000-0000-4000-8000-000000000001";
     const b = "00000000-0000-4000-8000-000000000002";
@@ -465,6 +513,26 @@ describe("AnthropicProvider", () => {
       expect(turn.filter((m) => m.type === "model_context_compacted")).toEqual([
         { type: "model_context_compacted", beforeTokens: 380_000 },
       ]);
+    });
+
+    it("takes no suggestion from a turn the SDK starts while idle", async () => {
+      scripted(async function* (sent) {
+        const first = await sent();
+        yield { ...first, isReplay: true };
+        yield say("DONE", first.uuid);
+        yield result("DONE", [first.uuid], "human");
+        yield say("The background command finished.");
+        yield result("The background command finished.", [], "task-notification");
+        yield { type: "prompt_suggestion", suggestion: "show me its output" };
+        await sent();
+      });
+      const session = await new AnthropicProvider().openSession(
+        buildParams({ config: { suggestsNextInput: true } }),
+      );
+      await session.sendUserInput({ text: "go on", inputId: p });
+      await nextTurn(session.events[Symbol.asyncIterator]());
+      expect(await session.nextInputSuggestion!()).toBeNull();
+      await session.close();
     });
 
     it("keeps a turn the SDK starts while idle out of Rome's next turn", async () => {

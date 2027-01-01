@@ -68,6 +68,8 @@ import {
   type ThreadForkParams,
   type ThreadItem,
   type ThreadRevertParams,
+  type ThreadSampleParams,
+  type ThreadSampleResponse,
   type ThreadStartParams,
   type TokenUsageBreakdown,
   type ThreadTokenUsage,
@@ -80,6 +82,7 @@ import {
   type DynamicToolCallResponse,
   type TurnStartParams,
 } from "./app-server-protocol.js";
+import { NEXT_INPUT_PROMPT, nextInputOf } from "./next-input.js";
 import { buildTurnInput } from "./turn-input.js";
 import {
   buildOpenAiAccounting,
@@ -1650,6 +1653,38 @@ export class CodexAppServerProvider implements ModelProvider {
           });
           await new Promise((resolve) => setTimeout(resolve, STEER_REFUSAL_RETRY_MS));
         }
+      }
+    };
+
+    session.nextInputSuggestion = async () => {
+      const turnId = lastCheckpointId;
+      if (!params.config.suggestsNextInput) return null;
+      if (!threadId || !turnId || closed || closing || session.needsNewThread) return null;
+      try {
+        const sampled = await this.appServerManager.requestForThread<ThreadSampleResponse>(
+          threadId,
+          Method.threadSample,
+          {
+            threadId,
+            expectedTurnId: turnId,
+            prompt: NEXT_INPUT_PROMPT,
+            effort: "low",
+          } satisfies ThreadSampleParams,
+        );
+        const suggestion = nextInputOf(sampled.text);
+        // No turn's accounting holds these tokens.
+        log.info("codex next input sampled", {
+          suggested: suggestion !== null,
+          inputTokens: sampled.inputTokens,
+          cachedInputTokens: sampled.cachedInputTokens,
+          outputTokens: sampled.outputTokens,
+        });
+        return suggestion;
+      } catch (error) {
+        log.warn("codex next input sample failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return null;
       }
     };
 
