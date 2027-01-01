@@ -53,6 +53,7 @@ import { ModelSelectorMenu } from "./composer/ModelSelectorMenu";
 import { TaskRunsAt } from "./composer/TaskRunsAt";
 import {
   PromptSuggestion,
+  PromptSuggestionButton,
   SUGGESTED_PLACEHOLDER,
   usePromptSuggestion,
 } from "./composer/prompt-suggestion";
@@ -1282,6 +1283,11 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 <span aria-hidden="true" className="inline-block size-2.5 bg-foreground" />
               </Button>
             )}
+            {/* Send takes its place as the field fills: a double tap must not send. */}
+            <PromptSuggestionButton
+              text={suggested.text}
+              onFill={() => tapSlot("suggestion", suggested.fill)}
+            />
             {showCancelUpload ? (
               <Button
                 variant="secondary"

@@ -534,10 +534,10 @@ What the dashboard's message box holds for one chat before Send: the text, the a
 
 What the user may well write next, which the dashboard's message box offers in gray once a reply is done.
 
-- Tab or the right arrow puts it in the box, to change or send. Rome never sends it. Typing hides it, and emptying the box shows it again.
+- Tab or the right arrow puts it in the box, to change or send. On a touch screen a small arrow button in Send's place does, and opens no keyboard. Rome never sends it. Typing hides it, and emptying the box shows it again.
 - It follows only a turn that answers a person. A turn no person asked for, such as a task's report, suggests nothing.
 - It holds until the chat's next message or turn. The server keeps it in memory and tells clients with `prompt_suggestion` on the chat's session topic: `{ sessionId, text }`, with `text` null when it ends. A client that subscribes gets the one that holds at once.
-- The box shows it only while it is empty, with no attachment, comment or [reply](#chat-thread), and while no question or approval waits on the user. Every dashboard chat with a message box has it, on a device with a keyboard. The phone apps and a [visitor chat](#visitor-chat) show none.
+- The box shows it only while it is empty, with no attachment, comment or [reply](#chat-thread), and while no question or approval waits on the user. Every dashboard chat with a message box has it. The phone apps and a [visitor chat](#visitor-chat) show none.
 - The chat's own model writes it. On Claude the Agent SDK does, as in Claude Code: none after a chat's first turn or once its prompt cache is cold. On Codex Rome asks the thread for one sample, which its history does not keep. OpenCode has none.
 
 ## Quick start

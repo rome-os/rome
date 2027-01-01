@@ -583,7 +583,8 @@
     "send": "傳送",
     "sendTitle": "傳送",
     "sendWhileRunningTitle": "在 Agent 執行中傳送訊息",
-    "stopGenerating": "停止生成"
+    "stopGenerating": "停止生成",
+    "useSuggestion": "使用建議"
   },
   "agentCard": {
     "usual": "通常 {{range}}",

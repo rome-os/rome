@@ -60,6 +60,16 @@ export function replaceAsTyped(el: HTMLTextAreaElement, start: number, end: numb
   el.dispatchEvent(new InputEvent("input", { bubbles: true }));
 }
 
+/**
+ * Puts `text` in the empty field and leaves the focus where it is, so a tap
+ * beside the field opens no keyboard on a phone.
+ */
+export function fillEmptyField(el: HTMLTextAreaElement, text: string) {
+  if (document.activeElement === el) return replaceAsTyped(el, 0, 0, text);
+  el.setRangeText(text, 0, 0, "end");
+  el.dispatchEvent(new InputEvent("input", { bubbles: true }));
+}
+
 /** Files pasted into the field join the attachments instead of pasting as text. */
 export function pasteFiles(
   event: ClipboardEvent<HTMLTextAreaElement>,
