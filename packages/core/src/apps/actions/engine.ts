@@ -29,6 +29,7 @@ import { actionExecutionContext, type ActionExecutionStore } from "./context.js"
 import {
   freshCallContext,
   replayContext,
+  hashArgs,
   hashCall,
   isSameCall,
   type JournalEntry,
@@ -223,7 +224,9 @@ export interface ActionRunContext {
   /** Original root execution ID to reuse during replay */
   replayRootExecutionId?: string;
   /** On an approval replay, the journal sequence of the pending entry the
-   *  approved card owns. Only that entry executes under the replay. */
+   *  approved card owns. Only that entry executes under the replay. A worker
+   *  that runs the entry's call as its own root gets it too, without a
+   *  journal, and checks it against the card (see `runsUnderApproval`). */
   approvedSequence?: number;
   /** Set by the engine on a call that executes for real during an approval
    *  replay, so a worker that runs it also keeps its nested calls out of the
@@ -811,10 +814,17 @@ export class ActionEngine {
     // unless we're replaying after the guardian has already approved it.
     let approval: CallApproval = { asks: false };
     if (replayStore.mode === "record" && !approvedRootResume) {
-      try {
-        approval = await this.approvalOf(action, args, replayStore, context);
-      } catch (err) {
-        return { status: "error", error: approvalFailure(action.config.name, err) };
+      const claimed = action.config.requiresApproval ? context?.approvedSequence : undefined;
+      if (claimed !== undefined) {
+        if (!(await this.runsUnderApproval(action, args, rootExecutionId, claimed))) {
+          return { status: "error", error: notApproved(action.config.name) };
+        }
+      } else {
+        try {
+          approval = await this.approvalOf(action, args, replayStore, context);
+        } catch (err) {
+          return { status: "error", error: approvalFailure(action.config.name, err) };
+        }
       }
     }
     if (approval.asks) {
@@ -960,7 +970,8 @@ export class ActionEngine {
             action: action.config.name,
             sequence: entry.sequence,
           });
-          return this.executeIntoEntry(run, entry);
+          const context = { ...run.context, approvedSequence: entry.sequence };
+          return this.executeIntoEntry({ ...run, context }, entry);
         }
 
         if (entry.status === "diverged") {
@@ -1061,7 +1072,7 @@ export class ActionEngine {
       entry.actionName,
       true,
     );
-    if (!card) return { status: "error", error: `Action "${entry.actionName}" was not approved` };
+    if (!card) return { status: "error", error: notApproved(entry.actionName) };
     const approval: PendingApproval = {
       approvalId: card.id,
       actionName: entry.actionName,
@@ -1069,6 +1080,33 @@ export class ActionEngine {
     };
     store.pendingApproval ??= approval;
     return { status: "pending_approval", approval };
+  }
+
+  /** Whether the guardian approved this very call, which another worker's
+   *  replay of `rootExecutionId` handed over as journal entry `sequence`. Any
+   *  caller can name a sequence, so only the entry's card counts: approved,
+   *  being executed now, for the same arguments and account, and its entry
+   *  still waiting for a result. */
+  private async runsUnderApproval(
+    action: AccountAction,
+    args: Record<string, unknown>,
+    rootExecutionId: string,
+    sequence: number,
+  ): Promise<boolean> {
+    const card = await this.approvalsRepo.findCardForEntry(
+      rootExecutionId,
+      sequence,
+      action.config.name,
+    );
+    if (card?.status !== "approved" || card.executionState !== "running") return false;
+    const approved = card.payload as { args: Record<string, unknown>; account?: string };
+    if (hashArgs(approved.args) !== hashArgs(args) || approved.account !== action.account) {
+      return false;
+    }
+    const journal = await this.journalRepo.loadJournal(rootExecutionId);
+    const entry = journal.find((row) => row.sequence === sequence);
+    // A card can be approved before the run that asked has saved its journal.
+    return !entry || entry.status === "pending_approval";
   }
 
   /** Ask for approval if needed, then run the call. With `entry`, the call
@@ -2471,6 +2509,11 @@ interface NestedRun {
   context?: ActionRunContext;
   observer?: ActionRunObserver;
   actionEventObserver?: ActionInvocationObserver;
+}
+
+/** The error of a call no live approval covers. */
+function notApproved(actionName: string): string {
+  return `Action "${actionName}" was not approved`;
 }
 
 /** The error of a call whose approval could not be decided. */
