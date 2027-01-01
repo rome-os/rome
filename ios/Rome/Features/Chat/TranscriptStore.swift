@@ -439,7 +439,8 @@ final class TranscriptStore {
             readOnce = true
             loadWorked()
             needsFetch = false
-            caughtUp = true
+            // One asked for meanwhile, as by a reconnect, may bring more.
+            if !resyncAgain { caughtUp = true }
             if openRead != nil, !openFetched {
                 openFetched = true
                 openedThrough = UnreadAtOpen.newest(in: page.messages)

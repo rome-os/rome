@@ -490,7 +490,8 @@ class ChatStore(
                     if (merged.restarted || !_state.value.loaded || cachedIds != null) cursor = page.nextCursor
                     cachedIds = null
                     messages = merged.messages
-                    caughtUp = true
+                    // One asked for meanwhile, as by a reconnect, may bring more.
+                    if (!refreshAgain) caughtUp = true
                     if (thread?.catchUp(page.messages) == true) loadThread(ThreadFocus.Side.After, reconcile = true)
                     if (openRead != null && !openFetched) {
                         openFetched = true

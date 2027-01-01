@@ -293,6 +293,36 @@ class ChatStoreTest {
         assertTrue(heard.isEmpty())
     }
 
+    @Test fun aReadFromBeforeAReconnectOffersNoSuggestion() = runBlocking {
+        val before = CountDownLatch(1)
+        holdPage = before
+        answer(MESSAGES, page("a"), page("a", "b"))
+        val live = LiveEvents(api(), scope)
+        val store = ChatStore("c1", api(), live, scope)
+        store.start()
+        waitFor { requests.any { it.url.encodedPath == MESSAGES } && subscribed.any { it.contains("chat.session:c1") } }
+        val dropped = socket!!
+        subscribed.clear()
+        live.pause()
+        dropped.close(1000, null)
+        live.resume()
+        waitFor { subscribed.any { it.contains("chat.session:c1") } }
+        val heard = CopyOnWriteArrayList<LiveEvent>()
+        live.subscribe(LiveTopic.chat("c1")) { heard += it }
+        socket!!.send("""{"type":"subscribed","topic":"chat.session:c1"}""")
+        socket!!.send("""{"type":"event","topic":"chat.session:c1","event":"prompt_suggestion","data":{"sessionId":"c1","text":"run the tests"}}""")
+        waitFor { heard.size == 2 }
+        val after = CountDownLatch(1)
+        holdPage = after
+        before.countDown()
+        waitFor { ids(store) == listOf("a") }
+        assertNull(store.state.value.suggestion)
+        after.countDown()
+        waitFor { store.state.value.suggestion == "run the tests" }
+        assertEquals(listOf("a", "b"), ids(store))
+        store.stop()
+    }
+
     @Test fun anEditKeepsTheReplyChainInTheCachedChat() = runBlocking {
         answer(MESSAGES, json("""{"messages":[
             {"id":"reply","sessionId":"c1","role":"assistant","content":"[]","createdAt":"2026-12-17T10:00:00Z","chatThreadId":"root"}

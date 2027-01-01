@@ -98,6 +98,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -413,7 +414,7 @@ internal fun Composer(
     val finishing = dictation?.finishing == true
     // Voice input would take a running conversation's microphone.
     val voiceInput = (voiceAvailable && !call.active) || listening
-    val offered = suggestion?.takeIf { canEdit && text.isEmpty() && !hasDraft && !running && !inThread && replyTo == null && !listening && !callHere }
+    val offered = suggestion?.takeIf { canEdit && composer.ready && text.isEmpty() && !hasDraft && !running && !inThread && replyTo == null && !listening && !callHere }
     val holds = SendPlace.holds(hasDraft, running, listening, callHere, suggests = offered != null)
     val placeRoom = SendPlace.takesRoom(holds, listening, roomAtListen, awaitingStop = sentAt != null)
     LaunchedEffect(running) { if (running) sentAt = null }
@@ -628,7 +629,13 @@ internal fun Composer(
                                 if (text.isEmpty()) {
                                     val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.outline)
                                     if (offered != null) {
-                                        Text(offered, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        // TalkBack still hears the field's own name here; the button reads the suggestion.
+                                        val name = when {
+                                            chatName != null -> stringResource(R.string.message_in, chatName)
+                                            store.concierge -> stringResource(R.string.message)
+                                            else -> stringResource(R.string.reply_to_task)
+                                        }
+                                        Text(offered, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { contentDescription = name })
                                     } else if (chatName != null && !listening && !inThread) {
                                         NamedPlaceholder(chatName, style)
                                     } else {
@@ -797,6 +804,7 @@ internal fun Composer(
                                     SendPlace.Control.Suggestion -> ComposerButton(
                                         onClick = { tapPlace(SendPlace.Control.Suggestion) { offered?.let { text = it } } },
                                         label = stringResource(R.string.use_suggestion),
+                                        touches = Modifier.semantics { stateDescription = offered.orEmpty() },
                                     ) {
                                         Icon(RomeIcons.ArrowForward, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                                     }
