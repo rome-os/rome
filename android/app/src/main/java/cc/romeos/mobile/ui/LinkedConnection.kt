@@ -50,7 +50,10 @@ internal fun LinkedConnectionPage(workspace: Workspace, name: String, list: @Com
     }
     val shown = key
     when {
-        shown != null -> ServicePage(workspace, shown)
+        shown != null -> ServicePage(workspace, shown, onGone = {
+            key = null
+            found = true
+        })
         found -> list()
         else -> SettingsPageScaffold(title = "", onBack = workspace::settingsBack) {
             if (failed) {

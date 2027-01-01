@@ -75,4 +75,37 @@ class ConnectionsTest {
         assertEquals(SetupStep.Failed("denied"), SetupStep.of(json("""{"status":"failed","reason":"denied"}""")))
         assertEquals(SetupStep.Failed(null), SetupStep.of(null))
     }
+
+    /** Only the marks this app knows leave a kind to the web; an older instance sends none. */
+    @Test fun aKindSaysWhereItsConnectFinishes() {
+        fun kind(finishesOn: String) = ConnectionKind.of(json("""{"kind":"k","name":"K"$finishesOn}"""))!!.let { it.managedOnTheWeb to it.needsAComputer }
+        assertEquals(true to false, kind(""","finishesOn":"web""""))
+        assertEquals(true to true, kind(""","finishesOn":"computer""""))
+        assertEquals(false to false, kind(""","finishesOn":"desk""""))
+        assertEquals(false to false, kind(""))
+    }
+
+    @Test fun anAccountSaysWhatRomeReaches() {
+        fun account(fields: String) = ConnectionAccount.of(json("""{"id":"a","name":"Rome","handle":"lin","status":{"state":"working"}$fields}"""))!!
+        val github = account(
+            ""","reach":{"of":"repositories","parts":[{"owner":"ada","chosen":{"names":["site","api"],"more":3}},{"owner":"acme","chosen":"all"},
+            {"owner":"rome","chosen":{"names":null,"more":null}}],"change":{"url":"https://github.com/apps/rome-os/installations/new"}}""",
+        )
+        assertEquals(
+            AccountReach(
+                AccountReach.Of.Repositories,
+                listOf(AccountReach.Part("ada", names = listOf("site", "api"), more = 3), AccountReach.Part("acme", all = true), AccountReach.Part("rome")),
+                AccountReach.Change.Page("https://github.com/apps/rome-os/installations/new"),
+            ),
+            github.reach,
+        )
+        val notion = account(""","reach":{"of":"pages","parts":[{"owner":null,"chosen":{"names":["Roadmap",""],"more":null}}],"change":{"start":"/api/connections/n-1/start"}}""").reach
+        assertEquals(listOf(AccountReach.Part(names = listOf("Roadmap", ""))), notion?.parts)
+        assertEquals(AccountReach.Change.SignIn(ConnectAction.Start("/api/connections/n-1/start")), notion?.change)
+        assertNull(account(""","reach":{"of":"calendars","parts":[]}""").reach)
+        assertNull(account("").reach)
+        // Rome's Discord bot is told apart by its servers.
+        assertEquals("Hikes, Product", account(""","communities":[{"id":"1","name":"Hikes"},{"id":"2","name":"Product"}]""").label)
+        assertEquals("lin", account(""","communities":[]""").label)
+    }
 }
