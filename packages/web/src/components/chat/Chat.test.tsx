@@ -1687,6 +1687,13 @@ describe("Chat session events", () => {
     await waitFor(() => expect(offered()).toBe("run the tests"));
     tell(null);
     await waitFor(() => expect(offered()).toBe(""));
+    // A send ends it before the server has answered.
+    tell("merge it");
+    await waitFor(() => expect(offered()).toBe("merge it"));
+    rs.mocked(postSessionTurn).mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.click(screen.getByTestId("concierge-send-button"));
+    await waitFor(() => expect(postSessionTurn).toHaveBeenCalled());
+    expect(offered()).toBe("");
   });
 
   it("drops the typing word it held when the session event stream reconnects", async () => {

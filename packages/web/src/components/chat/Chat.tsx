@@ -2334,6 +2334,8 @@ export function Chat({
       immediateInputId?: string,
     ): Promise<void> => {
       setStreamError(null);
+      // The composer empties at once, and the server ends the suggestion only later.
+      setPromptSuggestion(null);
       // Sending re-engages stickiness so the user follows their own message and
       // the reply, even if they'd scrolled up to read history.
       scrollToBottom("auto");
