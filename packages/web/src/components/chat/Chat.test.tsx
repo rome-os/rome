@@ -1664,6 +1664,27 @@ describe("Chat session events", () => {
       act(() => source.emit("prompt_suggestion", { sessionId: "concierge", text }));
     tell("run the tests");
     await waitFor(() => expect(offered()).toBe("run the tests"));
+    const card = { kind: "question", id: "q1", messageId: "m1", render: null, since: 0 };
+    act(() =>
+      source.emit("message_insert", {
+        id: "waits",
+        sessionId: "concierge",
+        turnId: null,
+        role: "assistant",
+        content: JSON.stringify([
+          { type: "task_chat", chatId: "t1", title: "Trip", card: { ...card, expired: false } },
+        ]),
+        createdAt: "2026-10-27T12:00:00.000Z",
+      }),
+    );
+    await waitFor(() => expect(offered()).toBe(""));
+    act(() =>
+      source.emit("chat_card_settled", {
+        sessionId: "concierge",
+        card: { ...card, expired: true },
+      }),
+    );
+    await waitFor(() => expect(offered()).toBe("run the tests"));
     tell(null);
     await waitFor(() => expect(offered()).toBe(""));
   });

@@ -1180,6 +1180,9 @@ export class AnthropicProvider implements ModelProvider {
               yield terminal.type === "result"
                 ? { ...terminal, reasoningEffort: turnEffort, position }
                 : terminal;
+            } else if (!running) {
+              // What the CLI suggests after a turn of its own is about output the chat never showed.
+              suggestion.settle(null);
             }
           }
         }

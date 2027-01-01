@@ -77,6 +77,27 @@ describe("LiveEventsClient", () => {
     expect(first.onSubscribed).toHaveBeenCalledTimes(1);
   });
 
+  it("gives a listener that joins a held topic the suggestion that holds, until the socket drops", async () => {
+    const live = client();
+    const topic = "chat.session:s1";
+    live.subscribe(topic, listener());
+    const socket = FakeWebSocket.latest();
+    socket.open();
+    socket.receive({ type: "subscribed", topic });
+    const data = { sessionId: "s1", text: "run the tests" };
+    socket.receive({ type: "event", topic, event: "prompt_suggestion", data });
+    socket.receive({ type: "event", topic, event: "session_running", data: {} });
+    const late = listener();
+    live.subscribe(topic, late);
+    await Promise.resolve();
+    expect(late.onEvent.mock.calls).toEqual([["prompt_suggestion", data]]);
+    socket.close();
+    const later = listener();
+    live.subscribe(topic, later);
+    await Promise.resolve();
+    expect(later.onEvent).not.toHaveBeenCalled();
+  });
+
   it("unsubscribes on the last release, and a new topic within the grace delay keeps the socket", () => {
     const live = client();
     const releaseFirst = live.subscribe("chat.session:s1", listener());

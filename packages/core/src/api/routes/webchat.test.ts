@@ -875,12 +875,14 @@ describe("Webchat API", () => {
         throw error;
       },
     );
+    const suggestNextInput = rs.fn(async () => null);
     const agent: AgentSession = {
       selectModel: () => {},
       release: () => {},
       key: { agentName: "main", channelThreadKey: "webchat:test" },
       sessionId: "agent-session",
       status: "running",
+      suggestNextInput,
       runningTurn: testTurnHandle({ turnId: "input-turn", events: (async function* () {})() }),
       submit: (input, { priority, ...options } = {}) => {
         if (!input.inputId || priority === "after")
@@ -958,6 +960,10 @@ describe("Webchat API", () => {
     } finally {
       finish();
     }
+    // Both messages were answered by one turn, so it is asked about once.
+    await rs.waitFor(() => expect(suggestNextInput).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(suggestNextInput).toHaveBeenCalledExactlyOnceWith("input-turn");
   });
 
   it("keeps one stream for a backend continuation a message is steered into", async () => {
@@ -9970,6 +9976,25 @@ describe("Webchat API", () => {
         await send({ text: "thanks" });
         await rs.waitFor(() => expect(suggestions).toEqual([]));
         expect(told).toEqual(["run the tests", null]);
+        expect(follow()).toEqual([]);
+      });
+
+      it("is not offered when a message reaches the chat while the model still writes it", async () => {
+        let write!: (text: string) => void;
+        const suggest = rs.fn(() => new Promise<string>((resolve) => (write = resolve)));
+        const { follow, send } = await open(suggest);
+        const told = follow();
+        await send({ text: "fix it" });
+        await rs.waitFor(() => expect(suggest).toHaveBeenCalledOnce());
+        await deps.webchatRepo.addSentMessage(
+          "brief",
+          "sess-suggestion",
+          [{ type: "text", content: "Your flight moved." }],
+          null,
+        );
+        write("run the tests");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(told).toEqual([]);
         expect(follow()).toEqual([]);
       });
 

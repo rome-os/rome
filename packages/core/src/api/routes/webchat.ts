@@ -1452,7 +1452,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     promptSuggestions.set(sessionId, text);
     for (const listener of suggestionListeners) listener({ sessionId, text });
   };
+  /** The turn each chat is being given a suggestion after, until the chat moves on. */
+  const suggestingAfter = new Map<string, AgentTurnHandle>();
+  /** Turns already asked about, as every input that joined a turn resolves to the same one. */
+  const suggestedTurns = new WeakSet<AgentTurnHandle>();
   const dropPromptSuggestion = (sessionId: string): void => {
+    suggestingAfter.delete(sessionId);
     if (!promptSuggestions.delete(sessionId)) return;
     for (const listener of suggestionListeners) listener({ sessionId, text: null });
   };
@@ -1462,10 +1467,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     session: AgentSession,
     turn: AgentTurnHandle,
   ): Promise<void> => {
+    if (suggestedTurns.has(turn)) return;
+    suggestedTurns.add(turn);
     await turn.ended();
     await streamsByTurnId.get(turn.id)?.onFinish;
+    if (isSessionRunning(sessionId)) return;
+    suggestingAfter.set(sessionId, turn);
     const text = await session.suggestNextInput?.(turn.id);
-    if (text && !isSessionRunning(sessionId)) setPromptSuggestion(sessionId, text);
+    if (suggestingAfter.get(sessionId) !== turn) return;
+    suggestingAfter.delete(sessionId);
+    if (text) setPromptSuggestion(sessionId, text);
   };
   const notifyRunning = (sessionId: string): void => {
     const event = { sessionId, running: isSessionRunning(sessionId) };

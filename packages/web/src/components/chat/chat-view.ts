@@ -169,6 +169,15 @@ export function isLockedByCard(
   return openCards(view, runningTurnId).some((card) => card.render.requiresCard === true);
 }
 
+/** Whether the latest turn left an approval its owner has not decided. */
+export function isAwaitingApproval(view: Pick<ChatView, "displayMessages">): boolean {
+  return currentReplyMessages(view).some((message) =>
+    parseMessageEntries(message).some(
+      (part) => part.type === "approval_card" && part.status === "pending",
+    ),
+  );
+}
+
 type PendingCard = Extract<TranscriptPart, { type: "pending_interaction" }>;
 
 // The unanswered cards of the latest turn, in the window

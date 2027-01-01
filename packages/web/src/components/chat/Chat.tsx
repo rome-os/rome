@@ -84,6 +84,7 @@ import {
   buildChatView,
   buildRows,
   currentReplyMessages,
+  isAwaitingApproval,
   isAwaitingGuardian,
   isLockedByCard,
   isLastTurnFailed,
@@ -107,6 +108,7 @@ import type {
 } from "@rome/api-types/trace-segments";
 import { useStableMap } from "@/hooks/use-stable-map";
 import { HOLD_STICK_EVENT, useStickToBottom } from "@/hooks/use-stick-to-bottom";
+import { waitingTaskCardMessages } from "@/components/chat/waiting-task-cards";
 import { ChatPendingCardJump, ConciergeCardJump } from "@/components/chat/ChatPendingCardJump";
 import {
   CHAT_PAGE_SIZE,
@@ -2859,8 +2861,14 @@ export function Chat({
   }, [streamingSessionsRef, endSessionStream, loadMessages, t]);
 
   const displayedStreaming = isActiveSessionStreaming;
+  const cardWaits = useMemo(
+    () =>
+      isAwaitingApproval(view) || waitingTaskCardMessages(view.displayMessages, liveCards).size > 0,
+    [view, liveCards],
+  );
   const suggestion =
     promptSuggestion?.sessionId === mainSessionId &&
+    !cardWaits &&
     !displayedStreaming &&
     !awaitingGuardian &&
     !lockedByCard &&

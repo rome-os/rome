@@ -515,6 +515,26 @@ describe("AnthropicProvider", () => {
       ]);
     });
 
+    it("takes no suggestion from a turn the SDK starts while idle", async () => {
+      scripted(async function* (sent) {
+        const first = await sent();
+        yield { ...first, isReplay: true };
+        yield say("DONE", first.uuid);
+        yield result("DONE", [first.uuid], "human");
+        yield say("The background command finished.");
+        yield result("The background command finished.", [], "task-notification");
+        yield { type: "prompt_suggestion", suggestion: "show me its output" };
+        await sent();
+      });
+      const session = await new AnthropicProvider().openSession(
+        buildParams({ config: { suggestsNextInput: true } }),
+      );
+      await session.sendUserInput({ text: "go on", inputId: p });
+      await nextTurn(session.events[Symbol.asyncIterator]());
+      expect(await session.nextInputSuggestion!()).toBeNull();
+      await session.close();
+    });
+
     it("keeps a turn the SDK starts while idle out of Rome's next turn", async () => {
       scripted(async function* (sent) {
         const first = await sent();
