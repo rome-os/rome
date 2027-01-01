@@ -50,6 +50,8 @@ export interface TurnRun {
   checkpoint?: { turnId: string; checkpointId: string };
   /** How many tokens the context held at the turn's last model request, when the provider said. */
   contextTokens?: number;
+  /** Whether the thread still owes the device folder's rules file after a compaction. */
+  deviceRulesOwed?: boolean;
 }
 
 /** Where a completed turn left the provider's thread. Opaque to Sessions:
@@ -82,6 +84,8 @@ export interface SessionState {
   handoff: string | null;
   /** The context's size at the last turn that reported one, in tokens, or null. */
   contextTokens: number | null;
+  /** Whether the thread still owes the device folder's rules file after a compaction. */
+  deviceRulesOwed: boolean;
   createdAt: Date;
   lastActiveAt: Date;
 }
@@ -97,6 +101,7 @@ export type SessionChange =
   | "lastActiveAt"
   | "status"
   | "contextTokens"
+  | "deviceRulesOwed"
   | "setup";
 
 /**
@@ -133,6 +138,7 @@ export class Session {
       supersededFor: null,
       handoff: null,
       contextTokens: null,
+      deviceRulesOwed: false,
       createdAt: now,
       lastActiveAt: now,
     });
@@ -210,6 +216,10 @@ export class Session {
   get contextTokens(): number | null {
     return this.state.contextTokens;
   }
+  /** Whether the thread still owes the device folder's rules file after a compaction. */
+  get deviceRulesOwed(): boolean {
+    return this.state.deviceRulesOwed;
+  }
   get createdAt(): Date {
     return this.state.createdAt;
   }
@@ -243,6 +253,10 @@ export class Session {
     if (run.contextTokens !== undefined) {
       this.state.contextTokens = run.contextTokens;
       this.changes.add("contextTokens");
+    }
+    if (run.deviceRulesOwed !== undefined) {
+      this.state.deviceRulesOwed = run.deviceRulesOwed;
+      this.changes.add("deviceRulesOwed");
     }
     if (run.checkpoint && run.modelThreadId) {
       this.checkpoints.set(run.checkpoint.turnId, {

@@ -70,6 +70,7 @@ describe("DrizzleSessionRepository", () => {
       modelThreadId: "t-1",
       model: "gpt-5",
       checkpoint: { turnId: "turn-1", checkpointId: "c-1" },
+      deviceRulesOwed: true,
     });
     await repo.add(session);
 
@@ -77,8 +78,18 @@ describe("DrizzleSessionRepository", () => {
     expect(found.provider).toBe("openai");
     expect(found.modelThreadId).toBe("t-1");
     expect(found.model).toBe("gpt-5");
+    expect(found.deviceRulesOwed).toBe(true);
     expect((await repo.deprecatedCheckpoint("fork-1", "turn-1"))?.checkpointId).toBe("c-1");
     expect(session.pendingChanges().checkpoints).toEqual([]);
+
+    found.recordTurn({
+      provider: "openai",
+      modelThreadId: "t-1",
+      model: "gpt-5",
+      deviceRulesOwed: false,
+    });
+    await repo.save(found);
+    expect((await repo.session("fork-1"))?.deviceRulesOwed).toBe(false);
   });
 
   it("add() accepts a successor once the earlier session is completed", async () => {

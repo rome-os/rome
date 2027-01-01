@@ -1682,6 +1682,201 @@ describe("AgentRunner", () => {
       });
     });
 
+    it("sends a compacted fork's device rules once when its saved thread continues", async () => {
+      const provider = new MockModelProvider([
+        [{ type: "result", content: "Source ready" }],
+        [{ type: "result", content: "Continued" }],
+        [{ type: "result", content: "Continued again" }],
+      ]);
+      const openBeforeFork = provider.openSession.bind(provider);
+      const messages = await runForkAgainstLiveSession(
+        () =>
+          forkSessionStub({
+            modelThreadId: "fork-model-thread",
+            events: (async function* (): AsyncIterable<ModelSessionEvent> {
+              yield { type: "model_context_compacted", beforeTokens: 380_000, afterTokens: 42_000 };
+              yield { type: "result", reasoningEffort: "high", content: "Fork answer" };
+            })(),
+          }),
+        {
+          provider,
+          sourceModelThreadId: "source-model-thread",
+          fork: { persistThreadKey: (id: string) => `webchat:${id}` },
+        },
+      );
+      provider.openSession = async (params) => {
+        const session = await openBeforeFork(params);
+        return {
+          ...session,
+          modelThreadId:
+            params.thread.kind === "resume" ? params.thread.modelThreadId : "source-model-thread",
+        };
+      };
+      const start = messages.find((m) => m.type === "turn_start") as { sessionId: string };
+      const forkKey = `webchat:${start.sessionId}`;
+      const deviceFolder = {
+        deviceId: "mac-1",
+        deviceName: "mac",
+        platform: "macos",
+        path: "/code/rome",
+        rules: { file: "AGENTS.md", text: "Use pnpm." },
+      };
+      const say = (text: string) =>
+        collectMessages(
+          createRunner(provider).run({
+            agentName: "test-main",
+            prompt: text,
+            channelThreadKey: forkKey,
+            threadContext: {
+              channel: "webchat",
+              threadId: start.sessionId,
+              threadType: "private",
+              romeSessionId: start.sessionId,
+              deviceFolder,
+            },
+          }),
+        );
+
+      await say("continue");
+      await say("again");
+
+      expect(provider.sessions.slice(-2).map((params) => params.thread)).toEqual([
+        { kind: "resume", modelThreadId: "fork-model-thread" },
+        { kind: "resume", modelThreadId: "fork-model-thread" },
+      ]);
+      const prompts = provider.calls.map((call) => call.prompt);
+      expect(prompts[1]).toContain('<rules file="AGENTS.md">');
+      expect(prompts[2]).not.toContain('<rules file="AGENTS.md">');
+    });
+
+    it("sends a fork the device rules its source thread still owed when it branched", async () => {
+      const provider = new MockModelProvider([
+        [
+          {
+            type: "model_context_compacted",
+            beforeTokens: 380_000,
+            afterTokens: 42_000,
+          } as unknown as AgentEvent,
+          { type: "result", content: "Source ready" },
+        ],
+        [{ type: "result", content: "Continued" }],
+        [{ type: "result", content: "Continued again" }],
+      ]);
+      const openBeforeFork = provider.openSession.bind(provider);
+      const messages = await runForkAgainstLiveSession(
+        () =>
+          forkSessionStub({
+            modelThreadId: "fork-model-thread",
+            events: (async function* (): AsyncIterable<ModelSessionEvent> {
+              yield { type: "result", reasoningEffort: "high", content: "Fork answer" };
+            })(),
+          }),
+        {
+          provider,
+          sourceModelThreadId: "source-model-thread",
+          fork: { persistThreadKey: (id: string) => `webchat:${id}` },
+        },
+      );
+      provider.openSession = async (params) => {
+        const session = await openBeforeFork(params);
+        return {
+          ...session,
+          modelThreadId:
+            params.thread.kind === "resume" ? params.thread.modelThreadId : "source-model-thread",
+        };
+      };
+      const start = messages.find((m) => m.type === "turn_start") as { sessionId: string };
+      const forkKey = `webchat:${start.sessionId}`;
+      const deviceFolder = {
+        deviceId: "mac-1",
+        deviceName: "mac",
+        platform: "macos",
+        path: "/code/rome",
+        rules: { file: "AGENTS.md", text: "Use pnpm." },
+      };
+      const say = (text: string) =>
+        collectMessages(
+          createRunner(provider).run({
+            agentName: "test-main",
+            prompt: text,
+            channelThreadKey: forkKey,
+            threadContext: {
+              channel: "webchat",
+              threadId: start.sessionId,
+              threadType: "private",
+              romeSessionId: start.sessionId,
+              deviceFolder,
+            },
+          }),
+        );
+
+      await say("continue");
+      await say("again");
+
+      const prompts = provider.calls.map((call) => call.prompt);
+      expect(prompts[1]).toContain('<rules file="AGENTS.md">');
+      expect(prompts[2]).not.toContain('<rules file="AGENTS.md">');
+    });
+
+    it("sends no device rules again when a fork without a compaction continues", async () => {
+      const provider = new MockModelProvider([
+        [{ type: "result", content: "Source ready" }],
+        [{ type: "result", content: "Continued" }],
+      ]);
+      const openBeforeFork = provider.openSession.bind(provider);
+      const messages = await runForkAgainstLiveSession(
+        () =>
+          forkSessionStub({
+            modelThreadId: "fork-model-thread",
+            events: (async function* (): AsyncIterable<ModelSessionEvent> {
+              yield { type: "result", reasoningEffort: "high", content: "Fork answer" };
+            })(),
+          }),
+        {
+          provider,
+          sourceModelThreadId: "source-model-thread",
+          fork: { persistThreadKey: (id: string) => `webchat:${id}` },
+        },
+      );
+      provider.openSession = async (params) => {
+        const session = await openBeforeFork(params);
+        return {
+          ...session,
+          modelThreadId:
+            params.thread.kind === "resume" ? params.thread.modelThreadId : "source-model-thread",
+        };
+      };
+      const start = messages.find((m) => m.type === "turn_start") as { sessionId: string };
+      const deviceFolder = {
+        deviceId: "mac-1",
+        deviceName: "mac",
+        platform: "macos",
+        path: "/code/rome",
+        rules: { file: "AGENTS.md", text: "Use pnpm." },
+      };
+
+      await collectMessages(
+        createRunner(provider).run({
+          agentName: "test-main",
+          prompt: "continue",
+          channelThreadKey: `webchat:${start.sessionId}`,
+          threadContext: {
+            channel: "webchat",
+            threadId: start.sessionId,
+            threadType: "private",
+            romeSessionId: start.sessionId,
+            deviceFolder,
+          },
+        }),
+      );
+
+      expect(provider.sessions.at(-1)?.thread).toEqual({
+        kind: "resume",
+        modelThreadId: "fork-model-thread",
+      });
+      expect(provider.calls[1]?.prompt).not.toContain('<rules file="AGENTS.md">');
+    });
+
     it("withholds defer from a continuable fork's own turn", async () => {
       // The first branch turn still carries the source's thread context, so a
       // wake-up scheduled here would resume the fork session and deliver into
@@ -5027,6 +5222,65 @@ describe("AgentRunner", () => {
         // Evicted while idle, with the rules still owed; reopened on the same thread.
         await evict(runner);
         await say("three");
+        expect(provider.sessions.at(-1)?.thread).toEqual({
+          kind: "resume",
+          modelThreadId: "thread-1",
+        });
+        const prompts = provider.calls.map((call) => call.prompt);
+        expect(prompts.map((prompt) => prompt.includes('<rules file="AGENTS.md">'))).toEqual([
+          true,
+          false,
+          true,
+        ]);
+      });
+
+      it("sends a device folder's rules file after a compaction when another manager resumes", async () => {
+        const provider = threadedProvider(3);
+        const result = (usedTokens: number) => ({
+          type: "result" as const,
+          content: "ok",
+          accounting: {
+            provider: "mock",
+            model: "mock",
+            usage: {
+              inputTokens: usedTokens,
+              outputTokens: 1,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+            },
+            context: { usedTokens },
+            costUsd: 0,
+          },
+        });
+        provider["responses"][0] = [result(120_000)];
+        provider["responses"][1] = [
+          { type: "model_context_compacted" } as unknown as AgentEvent,
+          result(130_000),
+        ];
+        provider["responses"][2] = [result(131_000)];
+        const deviceFolder = {
+          deviceId: "mac-1",
+          deviceName: "mac",
+          platform: "macos",
+          path: "/code/rome",
+          rules: { file: "AGENTS.md", text: "Use pnpm." },
+        };
+        const say = (runner: AgentRunner, text: string) =>
+          collectMessages(
+            runner.run({
+              agentName: "test-renewing",
+              prompt: text,
+              channelThreadKey: key,
+              threadContext: { channel: "webchat", threadId: "chat-1", deviceFolder },
+            }),
+          );
+        const runner = renewingRunner(provider);
+        await say(runner, "one");
+        await say(runner, "two");
+        // A fresh manager holds none of the close-time memory: only the
+        // session's stored row can still know the thread owes the file.
+        await say(renewingRunner(provider), "three");
+
         expect(provider.sessions.at(-1)?.thread).toEqual({
           kind: "resume",
           modelThreadId: "thread-1",

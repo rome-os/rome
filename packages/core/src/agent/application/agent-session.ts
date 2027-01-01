@@ -2366,7 +2366,8 @@ async function openSession(
     // A thread this open resumes already read what it read before the close.
     sentHeaders: threadResumed ? opts.sentHeaders?.get(sessionId) : undefined,
     threadsRead: threadResumed ? opts.threadsRead?.get(sessionId) : undefined,
-    deviceRulesOwed: threadResumed && (opts.deviceRulesOwed?.has(sessionId) ?? false),
+    deviceRulesOwed:
+      threadResumed && (session.deviceRulesOwed || (opts.deviceRulesOwed?.has(sessionId) ?? false)),
   });
 
   impl.startModelSessionEvents();
@@ -3381,12 +3382,23 @@ class AgentSessionImpl implements AgentSession {
               this.lastPosition = position;
               this.answeredTurnId = sink.turnId;
             }
+            const used = outbound.accounting?.context?.usedTokens;
+            // A compaction, which the provider reports, or less context than
+            // the turn before, may have dropped the headers the thread read.
+            const shrank =
+              used !== undefined &&
+              this.lastContextTokens !== undefined &&
+              used < this.lastContextTokens;
+            let owedAfterTurn = this.deviceRulesDropped;
+            if (sink.carriesDeviceRules) owedAfterTurn = false;
+            if (sink.contextCompactions || shrank) owedAfterTurn = true;
             await this.persistTurn(
               session,
               sink.turnId,
               reasoningEffort,
               interrupted ? undefined : position,
-              outbound.accounting?.context?.usedTokens,
+              used,
+              owedAfterTurn,
             );
             if (sink.carriesContinuation) this.continuationPending = false;
             if (sink.carriesDeviceRules) this.deviceRulesDropped = false;
@@ -3396,13 +3408,6 @@ class AgentSessionImpl implements AgentSession {
               this.carriesActions = false;
             }
             if (sink.sentHeaders) this.sentHeaders = sink.sentHeaders;
-            const used = outbound.accounting?.context?.usedTokens;
-            // A compaction, which the provider reports, or less context than
-            // the turn before, may have dropped the headers the thread read.
-            const shrank =
-              used !== undefined &&
-              this.lastContextTokens !== undefined &&
-              used < this.lastContextTokens;
             if (sink.contextCompactions || shrank) {
               this.sentHeaders = new Map();
               this.deviceRulesDropped = true;
@@ -3839,7 +3844,8 @@ class AgentSessionImpl implements AgentSession {
     turnId: string,
     reasoningEffort: string | undefined,
     position: ModelPosition | undefined,
-    contextTokens?: number,
+    contextTokens: number | undefined,
+    deviceRulesOwed: boolean,
   ): Promise<void> {
     try {
       // A swapped turn's model lives only in that turn: the row keeps the
@@ -3863,6 +3869,7 @@ class AgentSessionImpl implements AgentSession {
         reasoningEffort,
         checkpoint: position ? { turnId, checkpointId: position.checkpointId } : undefined,
         ...(contextTokens !== undefined ? { contextTokens } : {}),
+        deviceRulesOwed,
       });
       await this.deps.sessionRepository.save(this.session);
       // The pin becomes readable only once recorded: later turns of this live
@@ -3896,6 +3903,7 @@ class AgentSessionImpl implements AgentSession {
     forkSessionId: string,
     forkSession: ModelSession,
     reasoningEffort: string | undefined,
+    deviceRulesOwed: boolean,
   ): Promise<void> {
     const modelThreadId = forkSession.modelThreadId;
     if (!modelThreadId) {
@@ -3919,6 +3927,7 @@ class AgentSessionImpl implements AgentSession {
         modelThreadId,
         model: forkSession.model,
         reasoningEffort,
+        deviceRulesOwed,
       });
       await this.deps.sessionRepository.add(fork);
     } catch (err) {
@@ -4147,6 +4156,8 @@ class AgentSessionImpl implements AgentSession {
     let forkLoginKind: ModelLoginKind | undefined;
     let forkModelTurnId: string | undefined;
     let forkReasoningEffort: string | undefined;
+    let forkCompacted = false;
+    let sourceOwed = false;
     let disposeForkResources: (() => Promise<void>) | undefined;
     let status: "completed" | "interrupted" | "error" = "completed";
     let terminalSeen = false;
@@ -4190,6 +4201,9 @@ class AgentSessionImpl implements AgentSession {
             const sourceModelSession = this.modelSession;
             sourceLoginKind = sourceModelSession.loginKind;
             sourceModelThreadId = sourceModelSession.modelThreadId;
+            // A branch inherits the thread as it is: when the source still owes
+            // the rules file, the fork starts without them too.
+            sourceOwed = this.deviceRulesDropped;
             if (!this.modelProvider) throw new Error("a code-backed agent session cannot fork");
             const forkOpening = openFork(
               {
@@ -4245,6 +4259,7 @@ class AgentSessionImpl implements AgentSession {
                 continue;
               }
               if (event.type === "model_context_compacted") {
+                forkCompacted = true;
                 if (forkSession) this.logCompaction(event, forkSession, forkSessionId, turnId);
                 continue;
               }
@@ -4351,6 +4366,7 @@ class AgentSessionImpl implements AgentSession {
           forkSessionId,
           forkSession,
           forkReasoningEffort,
+          forkCompacted || sourceOwed,
         );
       }
       // Best-effort: turn_end is the stream's true terminal, so a close-time
