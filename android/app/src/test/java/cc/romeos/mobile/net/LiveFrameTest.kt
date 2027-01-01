@@ -45,6 +45,17 @@ class LiveFrameTest {
         )
     }
 
+    @Test fun readsASuggestion() {
+        assertEquals(
+            LiveFrame.Event("t", LiveEvent.PromptSuggestion("c1", "run the tests")),
+            LiveFrame.parse("""{"type":"event","topic":"t","event":"prompt_suggestion","data":{"sessionId":"c1","text":"run the tests"}}"""),
+        )
+        assertEquals(
+            LiveFrame.Event("t", LiveEvent.PromptSuggestion("c1", null)),
+            LiveFrame.parse("""{"type":"event","topic":"t","event":"prompt_suggestion","data":{"sessionId":"c1","text":null}}"""),
+        )
+    }
+
     @Test fun readsTheAgentPagesEvents() {
         assertEquals(
             LiveFrame.Event("t", LiveEvent.TasksChanged("c1", list = false)),

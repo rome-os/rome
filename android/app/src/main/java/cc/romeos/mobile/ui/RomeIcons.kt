@@ -20,6 +20,7 @@ object RomeIcons {
     val ArrowBack @Composable get() = icon(R.drawable.ic_arrow_back)
     val ArrowCircleUp @Composable get() = icon(R.drawable.ic_arrow_circle_up)
     val ArrowDown @Composable get() = icon(R.drawable.ic_arrow_downward)
+    val ArrowForward @Composable get() = icon(R.drawable.ic_arrow_forward)
     val ArrowUp @Composable get() = icon(R.drawable.ic_arrow_upward)
     val AttachFile @Composable get() = icon(R.drawable.ic_attach_file)
     val Audio @Composable get() = icon(R.drawable.ic_music_note)

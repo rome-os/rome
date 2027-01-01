@@ -72,6 +72,36 @@ class TranscriptTest {
         assertTrue(running != done)
     }
 
+    @Test fun aQuestionWaitsUntilItIsAnsweredOrPassed() {
+        val question = msg("q", "assistant", """[{"type":"pending_interaction","toolUseId":"u","appId":"core","render":{"componentId":"question-card"}}]""")
+        val asked = listOf(question, msg("a", "assistant", text("Pick one")))
+        assertTrue(Transcript.waitsOnGuardian(asked))
+        assertTrue(Transcript.waitsOnGuardian(asked + msg("s", "assistant", """[{"type":"status_line","text":{"en":"Renamed"}}]""", turn = "t2")))
+        assertFalse(Transcript.waitsOnGuardian(asked + msg("r", "user", """[{"type":"interaction_result","toolUseId":"u","output":{}}]""")))
+        assertFalse(Transcript.waitsOnGuardian(asked + msg("b", "assistant", text("Done"), turn = "t2")))
+    }
+
+    @Test fun anApprovalWaitsFromAnyTurn() {
+        fun chat(status: String) = listOf(
+            msg("ap", "assistant", """[{"type":"approval_card","approvalId":"ap","actionName":"mail:send","status":"$status"}]"""),
+            msg("b", "assistant", text("Done"), turn = "t2"),
+        )
+        assertTrue(Transcript.waitsOnGuardian(chat("pending")))
+        assertFalse(Transcript.waitsOnGuardian(chat("rejected")))
+    }
+
+    @Test fun onlyATasksNewestCardWaits() {
+        fun card(id: String, outcome: String) = msg(
+            id,
+            "assistant",
+            """[{"type":"task_chat","chatId":"task","title":"T","show":"ask","card":{"kind":"approval","id":"$id","title":"Send","outcome":$outcome}}]""",
+            turn = id,
+        )
+        val waits = card("a", "null")
+        assertTrue(Transcript.waitsOnGuardian(listOf(waits)))
+        assertFalse(Transcript.waitsOnGuardian(listOf(waits, card("b", """{"kind":"approved"}"""))))
+    }
+
     /** Every kind of part a chat holds draws here, or its sample says Android does not draw it yet and it falls back. */
     @Test fun everyKindOfPartDrawsAsItsSampleSays() {
         val samples = Json.parseToJsonElement(File("../../tests/fixtures/transcript-parts.json").readText()).jsonArray.map { it.jsonObject }

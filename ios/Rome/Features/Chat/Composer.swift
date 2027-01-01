@@ -12,6 +12,8 @@ struct Composer: View {
     let placeholder: String
     /// Set when `placeholder` names something: a long name is shortened to fit.
     var named: NamedPlaceholder? = nil
+    /// What the guardian may well write next, offered while the field is empty.
+    var suggestion: String? = nil
     var stopVisible = false
     var stopping = false
     @Binding var focused: Bool
@@ -112,6 +114,12 @@ struct Composer: View {
         // Sending waits for the spoken words to land.
         guard !voice.active else { return false }
         return !committedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasMedia || hasComments
+    }
+
+    /// The suggestion, while the field offers it. It waits for the saved
+    /// draft, which comes back only into an empty field.
+    private var offered: String? {
+        text.isEmpty && !hasDraft && !voice.active && !callHere && (attachments?.draftSettled ?? true) ? suggestion : nil
     }
 
     private var usesRows: Bool {
@@ -299,6 +307,7 @@ struct Composer: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: canSend)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: hasDraft)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: stopVisible)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: offered)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: sentAt)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: attachments?.images.count)
         .photosPicker(
@@ -412,8 +421,9 @@ struct Composer: View {
         ComposerTextView(
             text: $text,
             focused: $focused,
-            placeholder: hears ? String(localized: "Listening") : placeholder,
-            named: hears ? nil : named,
+            placeholder: hears ? String(localized: "Listening") : offered ?? placeholder,
+            named: hears || offered != nil ? nil : named,
+            label: hears ? nil : placeholder,
             onPasteImages: attachments.map { attachments in
                 { providers in Task { await attachments.add(providers: providers) } }
             },
@@ -553,7 +563,7 @@ struct Composer: View {
         }
     }
 
-    /// Voice input, and Send's place: Send, or the turn's stop.
+    /// Voice input, and Send's place: Send, the turn's stop, or the suggestion's button.
     @ViewBuilder private var controls: some View {
         if let voiceInput, showsVoiceInput {
             VoiceInputButton(state: voice.state, held: holding) { touch in
@@ -677,7 +687,7 @@ struct Composer: View {
 
     /// What Send's place holds now: see `slotControl`.
     private var slotHolds: SlotControl? {
-        Self.slotControl(hasDraft: hasDraft, turnRuns: stopVisible, listening: voice.active, inConversation: callHere)
+        Self.slotControl(hasDraft: hasDraft, turnRuns: stopVisible, listening: voice.active, inConversation: callHere, suggests: offered != nil)
     }
     /// Whether Send's place takes room now: see `slotTakesRoom`.
     private var slotRoom: Bool {
@@ -706,6 +716,21 @@ struct Composer: View {
             .accessibilityLabel("Stop")
             .buttonStyle(PressScaleStyle(scale: 0.9))
             .transition(.scale.combined(with: .opacity))
+        case .suggestion:
+            Button {
+                tapSlot(.suggestion) { if let offered { text = offered } }
+            } label: {
+                Image(systemName: "arrow.right")
+                    .romeFont(16, .medium)
+                    .foregroundStyle(Palette.sub)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel("Use suggestion")
+            .accessibilityHint(Text(verbatim: offered ?? ""))
+            .accessibilityIdentifier("composer-suggestion")
+            .buttonStyle(PressScaleStyle(scale: 0.9))
+            .transition(.scale.combined(with: .opacity))
         case nil:
             // Listening, or a send waiting for its Stop, keeps the room: see `slotTakesRoom`.
             Color.clear
@@ -720,12 +745,14 @@ struct Composer: View {
     /// What Send's place holds: Send once there is something to send, during
     /// a voice conversation too; otherwise Stop while a turn runs. While
     /// listening, the field's stop is the voice control's, and an empty field
-    /// holds nothing here.
-    static func slotControl(hasDraft: Bool, turnRuns: Bool, listening: Bool, inConversation: Bool = false) -> SlotControl? {
+    /// holds nothing here. An empty field's suggestion has its button here, so
+    /// a tap that fills the field moves no other control.
+    static func slotControl(hasDraft: Bool, turnRuns: Bool, listening: Bool, inConversation: Bool = false, suggests: Bool = false) -> SlotControl? {
         if hasDraft { return .send }
         // A voice conversation stops Rome itself, by talking over it.
         if inConversation || listening { return nil }
-        return turnRuns ? .stop : nil
+        if turnRuns { return .stop }
+        return suggests ? .suggestion : nil
     }
 
     /// Whether Send's place takes room. Only what it holds does: an empty
@@ -784,7 +811,7 @@ struct Composer: View {
 
     /// What Send's place holds, and `listen` for voice input once the place
     /// has folded away beside it: see `slotTakesRoom`.
-    enum SlotControl { case send, stop, listen }
+    enum SlotControl { case send, stop, suggestion, listen }
 
     struct SlotTap {
         let control: SlotControl

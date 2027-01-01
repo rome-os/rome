@@ -10,6 +10,8 @@ struct ComposerTextView: UIViewRepresentable {
     let placeholder: String
     /// Set when `placeholder` names something: a long name is shortened to fit.
     var named: NamedPlaceholder? = nil
+    /// What VoiceOver calls the field; nil for `placeholder`.
+    var label: String? = nil
     /// Gets the pasteboard's image items; nil leaves images alone.
     var onPasteImages: (([NSItemProvider]) -> Void)?
     /// The text without what an input method is still composing.
@@ -54,7 +56,7 @@ struct ComposerTextView: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // The placeholder is fitted to the width: draw it again when that changes.
         view.contentMode = .redraw
-        view.accessibilityLabel = placeholder
+        view.accessibilityLabel = label ?? placeholder
         view.accessibilityIdentifier = "message-field"
         handle?.view = view
         return view
@@ -79,7 +81,7 @@ struct ComposerTextView: UIViewRepresentable {
             if onReturn != nil, view.text.isEmpty { view.crossfade() }
             view.placeholder = placeholder
         }
-        view.accessibilityLabel = placeholder
+        view.accessibilityLabel = label ?? placeholder
         view.onPasteImages = onPasteImages
         view.onReturn = onReturn
         handle?.view = view

@@ -95,6 +95,18 @@ final class TranscriptStore {
     var unreadFrom: String? { unread?.firstId }
     /// Whether the "N new messages" pill shows; one per open.
     let unreadPill = UnreadPill()
+    /// What the guardian may well write next, as the server last said.
+    private var promptSuggestion: String?
+    /// The newest page was read since the chat opened or its socket came back.
+    /// Until then a card that waits may be missing from `messages`.
+    private var caughtUp = false
+    /// It, while the composer may offer it: nothing runs, and no question,
+    /// approval, reply or comment waits.
+    var suggestion: String? {
+        guard let promptSuggestion, caughtUp, !running, threadFocus == nil, quote == nil, comments.isEmpty,
+              !TranscriptBuilder.waitsOnGuardian(messages, approval: approvalStatus) else { return nil }
+        return promptSuggestion
+    }
     /// A short line about an action that failed (Stop, an answer), shown for a few seconds.
     private(set) var notice: String?
     @ObservationIgnored private var noticeWork: Task<Void, Never>?
@@ -306,6 +318,8 @@ final class TranscriptStore {
         guard tokens.isEmpty else { return }
         closed = false
         needsFetch = true
+        promptSuggestion = nil
+        caughtUp = false
         tokens.append(backend.events.subscribe(LiveTopic.chat(sessionId)) { [weak self] event in
             self?.handle(event)
         })
@@ -425,6 +439,8 @@ final class TranscriptStore {
             readOnce = true
             loadWorked()
             needsFetch = false
+            // One asked for meanwhile, as by a reconnect, may bring more.
+            if !resyncAgain { caughtUp = true }
             if openRead != nil, !openFetched {
                 openFetched = true
                 openedThrough = UnreadAtOpen.newest(in: page.messages)
@@ -746,7 +762,12 @@ final class TranscriptStore {
             }
         case .cardSettled(let id, let card) where id == sessionId:
             settle(card)
+        case .promptSuggestion(let id, let text) where id == sessionId:
+            promptSuggestion = text
         case .reconnected:
+            // The server sends the one that still holds after this.
+            promptSuggestion = nil
+            caughtUp = false
             resync()
             // A watched card may sit on a page older than the reload.
             for id in approvalWatchers.keys { startReads(id) }
@@ -1213,6 +1234,7 @@ final class TranscriptStore {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // A message of comments alone is a message too.
         guard !trimmed.isEmpty || !images.isEmpty || !comments.isEmpty else { return nil }
+        promptSuggestion = nil
         let inputId = UUID().uuidString.lowercased()
         pending.append(PendingSend(id: inputId, text: trimmed, images: images, createdAt: .now, state: .sending, reply: reply, comments: comments, keepsDraft: keepsDraft))
         if kind == .concierge {
@@ -2061,6 +2083,7 @@ extension TranscriptStore: VoiceConversationWords {
             voiceSent.insert(inputId)
         }
         if next != pending { pending = next }
+        promptSuggestion = nil
         if kind == .concierge { markRunning() }
         // Rome stores the turn just after it says so, and never announces it:
         // read now, then again, as a typed send does, so the reply never

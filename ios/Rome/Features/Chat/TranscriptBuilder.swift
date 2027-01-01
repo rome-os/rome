@@ -509,6 +509,43 @@ enum TranscriptBuilder {
         }
         return answers
     }
+
+    /// Whether a card waits on the guardian, by the web's rules: one the latest
+    /// turn asked with, any approval, or the newest card of a task.
+    static func waitsOnGuardian(_ messages: [ChatMessage], approval: (MessagePart.ApprovalPart) -> ApprovalStatus) -> Bool {
+        var taskCards: [String: TaskAskCard] = [:]
+        for message in messages where !message.isUser && !message.isTrace {
+            for part in message.parts {
+                switch part {
+                case .approval(let part) where approval(part) == .pending:
+                    return true
+                case .taskChat(let chatId, _, let show, let card) where show != .task:
+                    taskCards[chatId] = card
+                default:
+                    break
+                }
+            }
+        }
+        if taskCards.values.contains(where: \.waits) { return true }
+        // A status line is no reply: a card before it still waits.
+        let talk = messages.filter { message in
+            !message.parts.contains { if case .statusLine = $0 { true } else { false } }
+        }
+        let asking = talk.reversed()
+            .prefix { $0.turnId == talk.last?.turnId && !$0.isUser }
+            .filter { message in
+                !message.isTrace && message.parts.contains {
+                    switch $0 {
+                    case .question, .webOnly(_, toolUseId: _?): true
+                    case .widgetUI(let card): card.waits
+                    default: false
+                    }
+                }
+            }
+        guard !asking.isEmpty else { return false }
+        let answers = answers(in: messages)
+        return asking.contains { answers[$0.id] == nil }
+    }
 }
 
 enum RelativeTime {

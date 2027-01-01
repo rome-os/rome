@@ -53,6 +53,7 @@ struct TaskChatScreen: View {
             Composer(
                 text: $draft,
                 placeholder: String(localized: "Reply to this task"),
+                suggestion: store.suggestion,
                 stopVisible: store.running,
                 stopping: store.stopping,
                 focused: $composerFocused,

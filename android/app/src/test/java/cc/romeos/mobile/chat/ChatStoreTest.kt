@@ -235,6 +235,94 @@ class ChatStoreTest {
         store.stop()
     }
 
+    @Test fun aSuggestionHoldsUntilTheServerOrASendEndsIt() = runBlocking {
+        answer(MESSAGES, page("a"))
+        val api = api()
+        val live = LiveEvents(api, scope)
+        val store = ChatStore("c1", api, live, scope)
+        store.start()
+        waitFor { store.state.value.loaded && subscribed.any { it.contains("chat.session:c1") } }
+        fun suggest(text: String?) = socket!!.send(
+            """{"type":"event","topic":"chat.session:c1","event":"prompt_suggestion","data":{"sessionId":"c1","text":${JsonPrimitive(text)}}}""",
+        )
+        suggest("run the tests")
+        waitFor { store.state.value.suggestion == "run the tests" }
+        // The server sends it once per connection: a later listener gets the one that holds.
+        val late = CopyOnWriteArrayList<LiveEvent>()
+        live.subscribe(LiveTopic.chat("c1")) { late += it }
+        assertEquals(listOf<LiveEvent>(LiveEvent.PromptSuggestion("c1", "run the tests")), late.toList())
+        suggest(null)
+        waitFor { store.state.value.suggestion == null }
+        suggest("again")
+        waitFor { store.state.value.suggestion == "again" }
+        store.send("something else")
+        assertNull(store.state.value.suggestion)
+        store.stop()
+    }
+
+    @Test fun aSuggestionWaitsForTheNewestPageAndOneThatComesTooLateIsNotKept() = runBlocking {
+        val pageHeld = CountDownLatch(1)
+        holdPage = pageHeld
+        answer(MESSAGES, page("a"))
+        val live = LiveEvents(api(), scope)
+        val store = ChatStore("c1", api(), live, scope)
+        store.start()
+        waitFor { subscribed.any { it.contains("chat.session:c1") } }
+        val heard = CopyOnWriteArrayList<LiveEvent>()
+        val token = live.subscribe(LiveTopic.chat("c1")) { heard += it }
+        // A second topic keeps the socket's order visible once the first has no listener.
+        val other = CopyOnWriteArrayList<LiveEvent>()
+        live.subscribe("other") { other += it }
+        fun suggest(topic: String) = socket!!.send(
+            """{"type":"event","topic":"$topic","event":"prompt_suggestion","data":{"sessionId":"c1","text":"run the tests"}}""",
+        )
+        suggest("chat.session:c1")
+        waitFor { heard.isNotEmpty() }
+        // A card that waits may be on the page still being read.
+        assertNull(store.state.value.suggestion)
+        pageHeld.countDown()
+        waitFor { store.state.value.suggestion == "run the tests" }
+
+        live.unsubscribe(token)
+        store.stop()
+        suggest("chat.session:c1")
+        suggest("other")
+        waitFor { other.isNotEmpty() }
+        heard.clear()
+        live.subscribe(LiveTopic.chat("c1")) { heard += it }
+        assertTrue(heard.isEmpty())
+    }
+
+    @Test fun aReadFromBeforeAReconnectOffersNoSuggestion() = runBlocking {
+        val before = CountDownLatch(1)
+        holdPage = before
+        answer(MESSAGES, page("a"), page("a", "b"))
+        val live = LiveEvents(api(), scope)
+        val store = ChatStore("c1", api(), live, scope)
+        store.start()
+        waitFor { requests.any { it.url.encodedPath == MESSAGES } && subscribed.any { it.contains("chat.session:c1") } }
+        val dropped = socket!!
+        subscribed.clear()
+        live.pause()
+        dropped.close(1000, null)
+        live.resume()
+        waitFor { subscribed.any { it.contains("chat.session:c1") } }
+        val heard = CopyOnWriteArrayList<LiveEvent>()
+        live.subscribe(LiveTopic.chat("c1")) { heard += it }
+        socket!!.send("""{"type":"subscribed","topic":"chat.session:c1"}""")
+        socket!!.send("""{"type":"event","topic":"chat.session:c1","event":"prompt_suggestion","data":{"sessionId":"c1","text":"run the tests"}}""")
+        waitFor { heard.size == 2 }
+        val after = CountDownLatch(1)
+        holdPage = after
+        before.countDown()
+        waitFor { ids(store) == listOf("a") }
+        assertNull(store.state.value.suggestion)
+        after.countDown()
+        waitFor { store.state.value.suggestion == "run the tests" }
+        assertEquals(listOf("a", "b"), ids(store))
+        store.stop()
+    }
+
     @Test fun anEditKeepsTheReplyChainInTheCachedChat() = runBlocking {
         answer(MESSAGES, json("""{"messages":[
             {"id":"reply","sessionId":"c1","role":"assistant","content":"[]","createdAt":"2026-12-17T10:00:00Z","chatThreadId":"root"}

@@ -2863,6 +2863,16 @@
         }
       }
     },
+    "Use suggestion" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用建议"
+          }
+        }
+      }
+    },
     "Expand input" : {
       "localizations" : {
         "zh-Hans" : {
