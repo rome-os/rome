@@ -255,6 +255,15 @@ function replayedSendId(message: SDKMessage): string | undefined {
     : undefined;
 }
 
+/** A turn's suggested next input, until the CLI sends it or the turn is over without one. */
+function pendingSuggestion() {
+  let settle!: (text: string | null) => void;
+  const promise = new Promise<string | null>((resolve) => {
+    settle = resolve;
+  });
+  return { promise, settle };
+}
+
 // Which side owns the SDK turn after `message`, from the SDK's echo alone. A
 // top-level frame echoing one of Rome's sends gives the turn to Rome; that is
 // also how a send the SDK folds into its own turn takes it over, since the
@@ -696,6 +705,7 @@ export class AnthropicProvider implements ModelProvider {
         // Only the servers above. Without this, a claude.ai subscription login
         // also loads that account's claude.ai connectors (Gmail, Drive, ...).
         strictMcpConfig: true,
+        ...(params.config.suggestsNextInput ? { promptSuggestions: true } : {}),
         debug: true,
         // Surface raw API stream events so the events loop below can yield
         // `text_delta` events while a text block is still being generated.
@@ -733,6 +743,7 @@ export class AnthropicProvider implements ModelProvider {
     let closed = false;
     let queryDisposed = false;
     let running = false;
+    let suggestion = pendingSuggestion();
 
     // The SDK's own session id, captured from the first assistant message once a
     // transcript with real content exists. Exposed via `session.modelThreadId`
@@ -785,6 +796,11 @@ export class AnthropicProvider implements ModelProvider {
           : { type: "text", content, turnPhase };
       try {
         for await (const message of q) {
+          if (message.type === "prompt_suggestion") {
+            // One that lands after the next send guesses at a turn already over.
+            if (!running) suggestion.settle(message.suggestion);
+            continue;
+          }
           const replayedId = replayedSendId(message);
           const romeReplay = replayedId !== undefined && romeSendIds.has(replayedId);
           const owner = sdkTurnOwnerAfter(message, sdkTurnOwner, romeSendIds);
@@ -1241,6 +1257,7 @@ export class AnthropicProvider implements ModelProvider {
         throw err;
       } finally {
         closed = true;
+        suggestion.settle(null);
       }
     })();
 
@@ -1255,6 +1272,8 @@ export class AnthropicProvider implements ModelProvider {
         return establishedThreadId;
       },
       events,
+      nextInputSuggestion: () =>
+        params.config.suggestsNextInput ? suggestion.promise : Promise.resolve(null),
       async sendUserInput(input: ModelUserInput): Promise<void> {
         if (closed || abortController.signal.aborted) {
           throw new Error("ModelSession is closed");
@@ -1271,6 +1290,8 @@ export class AnthropicProvider implements ModelProvider {
         }
         activeTurnLastAssistantMessageId = undefined;
         running = true;
+        suggestion.settle(null);
+        suggestion = pendingSuggestion();
         turnSentAt = Date.now();
         answerTold = false;
         openRomeTurn();

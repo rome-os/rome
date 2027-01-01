@@ -379,6 +379,47 @@ describe("CodexAppServerProvider", () => {
     await session.close();
   });
 
+  it("samples the thread after its last turn for the next input, and answers null when it cannot", async () => {
+    let sample = async (): Promise<unknown> => ({
+      text: '"run the tests"',
+      inputTokens: 10,
+      cachedInputTokens: 9,
+      outputTokens: 3,
+    });
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/start") return { thread: { id: "thr-1" } };
+      if (method === "turn/start") {
+        captured.onNotification?.("turn/started", { threadId: "thr-1", turn: { id: "native-a" } });
+        return { turn: { id: "native-a" } };
+      }
+      if (method === "thread/sample") return sample();
+      return {};
+    });
+    const session = await new CodexAppServerProvider().openSession(
+      buildParams({ config: { suggestsNextInput: true } }),
+    );
+    expect(await session.nextInputSuggestion!()).toBeNull();
+    await session.sendUserInput({ text: "first" });
+    await rs.waitFor(() =>
+      expect(requestMock).toHaveBeenCalledWith("turn/start", expect.anything()),
+    );
+    captured.onNotification?.("turn/completed", {
+      threadId: "thr-1",
+      turn: { id: "native-a", status: "completed" },
+    });
+    await collectUntilTerminal(session);
+    expect(await session.nextInputSuggestion!()).toBe("run the tests");
+    expect(requestMock).toHaveBeenCalledWith(
+      "thread/sample",
+      expect.objectContaining({ threadId: "thr-1", expectedTurnId: "native-a" }),
+    );
+    sample = async () => {
+      throw new Error("a turn is running");
+    };
+    expect(await session.nextInputSuggestion!()).toBeNull();
+    await session.close();
+  });
+
   /** A session whose turn/steer answers with the server's errors `refusals`, in order, then takes it. */
   const steerRefusedBy = async (refusals: string[]) => {
     const answers = [...refusals];

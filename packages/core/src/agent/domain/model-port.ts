@@ -187,6 +187,11 @@ export interface ModelSessionConfig {
    * honours it; it stays while an agent config (`image-gen`) sets it.
    */
   maxTurns?: number;
+  /**
+   * The session may be asked for `nextInputSuggestion`. Claude then writes one
+   * after every turn, asked or not, as its CLI cannot be told per turn.
+   */
+  suggestsNextInput?: true;
 }
 
 /**
@@ -254,6 +259,13 @@ export interface ModelSession {
 
   /** Append without interrupting. Only `deferred` is safe to submit again. */
   steerUserInput?(input: ModelUserInput): Promise<"accepted" | "deferred">;
+
+  /**
+   * What the user may well write next, after the turn that ended last, or null
+   * when the model has no good guess or the next input came first. It adds
+   * nothing to the thread. It may stay pending until the next input or `close`.
+   */
+  nextInputSuggestion?(): Promise<string | null>;
 
   /** Stop the in-flight turn. The session takes the next input as usual. */
   interrupt(reason?: string): Promise<void>;

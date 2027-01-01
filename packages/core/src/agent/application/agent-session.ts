@@ -393,6 +393,12 @@ export interface AgentSession {
   canForkAt?(position: { provider: string; modelThreadId: string }): Promise<boolean>;
   fork(input: ForkedAgentTurnInput): AsyncIterable<StreamAgentEvent>;
   onStatusChange(listener: AgentSessionStatusListener): () => void;
+  /**
+   * What the user may well write next after turn `turnId`, or null when there
+   * is no good guess, the turn gave no answer, or another turn has started.
+   * It may stay pending until the next turn or the session's close.
+   */
+  suggestNextInput?(turnId: string): Promise<string | null>;
   /** Stops the session's running turn, if it has one, and the subagent calls it waits on. */
   stop(reason?: string): Promise<void>;
   /**
@@ -1957,6 +1963,13 @@ async function openSession(
           : setup.source.externalMcpServers,
       env: { ...init.toolEnv },
       maxTurns: setup.source.definition.maxTurns,
+      // Only the dashboard's own chats show one; a visitor's page does not.
+      ...(init.threadContext?.channel === "webchat" &&
+      !opts.isSubagent &&
+      !setup.source.definition.policy?.appOnly &&
+      !setup.source.definition.outputSchema
+        ? { suggestsNextInput: true as const }
+        : {}),
     },
     tools,
     builtinGate,
@@ -2139,7 +2152,12 @@ async function openSession(
       params: {
         ...liveOpenParams,
         thread,
-        config: { ...liveOpenParams.config, model: fork.model, env: { ...forkEnv } },
+        config: {
+          ...liveOpenParams.config,
+          model: fork.model,
+          env: { ...forkEnv },
+          suggestsNextInput: undefined,
+        },
         // The fork's own tier and place, never the source's running turn.
         builtinGate: gateFor(
           () => fork.tier,
@@ -2663,6 +2681,8 @@ class AgentSessionImpl implements AgentSession {
   private modelProvider?: ModelProvider;
   /** Where the latest turn left the thread, if it did. A fork with no checkpoint branches here. */
   private lastPosition?: ModelPosition;
+  /** The turn that ended last, when it gave an answer and no turn started since. */
+  private answeredTurnId?: string;
   private deps: ManagerDeps;
   private get log(): AgentLog {
     return this.deps.log;
@@ -2926,6 +2946,12 @@ class AgentSessionImpl implements AgentSession {
 
   get runningModel(): string {
     return this.modelSession.model;
+  }
+
+  async suggestNextInput(turnId: string): Promise<string | null> {
+    if (this.answeredTurnId !== turnId) return null;
+    const suggestion = (await this.modelSession.nextInputSuggestion?.()) ?? null;
+    return this.answeredTurnId === turnId ? suggestion : null;
   }
 
   get currentTurnThreadContextRef(): ThreadContext | undefined {
@@ -3351,7 +3377,10 @@ class AgentSessionImpl implements AgentSession {
             const interrupted =
               turnStatus({ terminal: outbound, stoppedByRome: sink.lifecycleInterrupted }) ===
               "interrupted";
-            if (!interrupted) this.lastPosition = position;
+            if (!interrupted) {
+              this.lastPosition = position;
+              this.answeredTurnId = sink.turnId;
+            }
             await this.persistTurn(
               session,
               sink.turnId,
@@ -4633,6 +4662,7 @@ class AgentSessionImpl implements AgentSession {
     }
     // Only this turn's own position is a place to branch at, and it may leave none.
     this.lastPosition = undefined;
+    this.answeredTurnId = undefined;
     // Turns are FIFO-serialized by turnMutex. Resolve exactly once at this
     // boundary, before the sink is attached, so a backend replacement cannot
     // leak close events into the new turn.

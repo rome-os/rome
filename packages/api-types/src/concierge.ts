@@ -59,6 +59,16 @@ export interface MessageWritingEvent {
   writing: boolean;
 }
 
+/**
+ * `prompt_suggestion` on a chat's session topic: what the user may well write
+ * next (docs/domains/chats.md#prompt-suggestion), or null once the one before
+ * no longer holds. A subscriber gets the one that holds at once.
+ */
+export interface PromptSuggestionEvent {
+  sessionId: string;
+  text: string | null;
+}
+
 /** The panel actions. Each one sends the Concierge a message, and never writes the row. */
 export type ConciergeTaskAction = "stop" | "archive" | "done";
 

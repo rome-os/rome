@@ -498,6 +498,7 @@ rs.mock("@/components/chat/composer/ConciergeComposer", () => ({
       onStop?: () => void;
       chatName?: string | null;
       placeholder?: string;
+      suggestion?: string | null;
       onVoiceHeard?: (text: string) => void;
       onVoiceTurn?: (text: string, inputId: string) => void;
       onVoiceStopped?: (reason: "chat-refused") => void;
@@ -523,6 +524,7 @@ rs.mock("@/components/chat/composer/ConciergeComposer", () => ({
         data-streaming={props.isStreaming ? "true" : "false"}
         data-chat-name={props.chatName ?? ""}
         data-placeholder={props.placeholder ?? ""}
+        data-suggestion={props.suggestion ?? ""}
       >
         <button
           type="button"
@@ -1648,6 +1650,22 @@ describe("Chat session events", () => {
     rs.mocked(listSessionMessages).mockClear();
     act(() => source.emitLifecycle("error", MockEventSource.CLOSED));
     await waitFor(() => expect(listSessionMessages).toHaveBeenCalledOnce());
+  });
+
+  it("hands the composer the suggested next message until it no longer holds", async () => {
+    rs.stubGlobal("EventSource", MockEventSource as unknown as typeof EventSource);
+    // No turn runs: a suggestion waits for the reply to end.
+    rs.mocked(listSessionTurns).mockResolvedValueOnce([]);
+    renderChat(<Chat sessionId="concierge" variant="concierge" />);
+    await waitFor(() => expect(chatEvents()).toBeTruthy());
+    const source = chatEvents()!;
+    const offered = () => screen.getByTestId("chat-composer").getAttribute("data-suggestion");
+    const tell = (text: string | null) =>
+      act(() => source.emit("prompt_suggestion", { sessionId: "concierge", text }));
+    tell("run the tests");
+    await waitFor(() => expect(offered()).toBe("run the tests"));
+    tell(null);
+    await waitFor(() => expect(offered()).toBe(""));
   });
 
   it("drops the typing word it held when the session event stream reconnects", async () => {

@@ -139,6 +139,9 @@ export function createReopeningSession(args: {
       if (query.ended) return "deferred";
       return (await query.steerUserInput?.(input)) ?? "deferred";
     },
+    async nextInputSuggestion(): Promise<string | null> {
+      return (await query.nextInputSuggestion?.()) ?? null;
+    },
     async interrupt(reason?: string): Promise<void> {
       await settled();
       interrupted = true;
