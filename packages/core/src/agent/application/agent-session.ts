@@ -3401,7 +3401,7 @@ class AgentSessionImpl implements AgentSession {
               owedAfterTurn,
             );
             if (sink.carriesContinuation) this.continuationPending = false;
-            if (sink.carriesDeviceRules) this.deviceRulesDropped = false;
+            this.deviceRulesDropped = owedAfterTurn;
             if (sink.carriesHandoff) {
               this.handoff = undefined;
               this.carriesMessages = undefined;
@@ -3410,7 +3410,6 @@ class AgentSessionImpl implements AgentSession {
             if (sink.sentHeaders) this.sentHeaders = sink.sentHeaders;
             if (sink.contextCompactions || shrank) {
               this.sentHeaders = new Map();
-              this.deviceRulesDropped = true;
             }
             if (used !== undefined) this.lastContextTokens = used;
             if (this.contextLimitTokens && used !== undefined && used >= this.contextLimitTokens) {
