@@ -32,6 +32,8 @@ import type { ListeningSource, VoiceInputSource } from "../voice-input/voice-inp
 import { readVoiceTerms } from "../voice-input/voice-terms.js";
 import type { SpeakerSource } from "../voice-output/speaker-source.js";
 import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
+import { liveCall } from "./live/call.js";
+import type { LiveSource } from "./live/source.js";
 import { createConversation, type ReplyTurn } from "./conversation.js";
 import type { AddedMessage } from "./delivered-reply.js";
 import { TIME_LEFT_WARNING_MS } from "./idle.js";
@@ -49,6 +51,17 @@ const MAX_CONVERSATION_MS = 30 * 60 * 1000;
 const AUDIO_SLACK_MS = 5_000;
 
 export interface VoiceConversationDeps {
+  live?: {
+    source: LiveSource;
+    handoff(chatId: string, prompt: string, actor: SessionActor): Promise<boolean>;
+    store(
+      chatId: string,
+      role: "user" | "assistant",
+      id: string,
+      text: string,
+      actor: SessionActor,
+    ): Promise<void>;
+  };
   /** Where listening sessions come from: the same Rome Cloud sessions dictation uses. */
   listening: Pick<VoiceInputSource, "open">;
   speaker: SpeakerSource;
@@ -149,6 +162,7 @@ export function attachVoiceConversationServer(
 export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: SessionActor): void {
   let closed = false;
   let starting = false;
+  let live: ReturnType<typeof liveCall> | null = null;
   let stream: TranscriptionStream | null = null;
   let listening: { source: ListeningSource; sampleRate: number; startedAt: number } | null = null;
   // Audio that came while listening opened, in order.
@@ -265,6 +279,7 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
     if (alive) clearInterval(alive);
     if (limit) clearTimeout(limit);
     if (warning) clearTimeout(warning);
+    live?.close();
     conversation.close();
     judge?.close();
     stream?.abort();
@@ -307,11 +322,43 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       : await deps.canTalkIn(to);
     if (!canTalk) return fail("chat-refused");
     if (closed) return;
-    // From now on, before any spoken turn, so none of its messages is missed.
+    const waiting: AddedMessage[] = [];
+    const owner = sessionOwnerKey(actor);
+    let openingLive = Boolean(owner && deps.live && sampleRate === 16000);
     stopWatching =
       deps.watch?.((message) => {
-        if (message.sessionId === to) conversation.arrived(message);
+        if (message.sessionId !== to) return;
+        if (openingLive) waiting.push(message);
+        else if (live) live.arrived(message);
+        else conversation.arrived(message);
       }) ?? null;
+    const pilot = deps.live;
+    if (openingLive && pilot && actor && owner) {
+      const socket = await pilot.source.open(owner).catch(() => null);
+      openingLive = false;
+      if (closed) {
+        socket?.close();
+        return;
+      }
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        live = liveCall(socket, {
+          reply,
+          audio: (data) => {
+            if (!closed && ws.readyState === WebSocket.OPEN) ws.send(data, { binary: true });
+          },
+          end: (reason) => close(reason ? { type: "ended", reason } : { type: "ended" }),
+          fail: () => fail("listening-failed"),
+          store: (role, id, text) => pilot.store(to, role, id, text, actor),
+          handoff: (prompt) => pilot.handoff(to, prompt, actor),
+        });
+        starting = false;
+        ready(to, 24000, elapsedMs);
+        for (const chunk of early.splice(0)) live.audio(chunk);
+        for (const message of waiting.splice(0)) live.arrived(message);
+        return;
+      }
+      for (const message of waiting.splice(0)) conversation.arrived(message);
+    }
     speaking = (await (deps.speaking ?? (async () => undefined))()) ?? {};
     const spoken = await deps.speaker.open(conversation.speakerListener, {
       voice: () => speaking.voice,
@@ -368,8 +415,13 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       sampleRate,
       termCount: terms.length,
     });
+    ready(to, spoken.session.format.sampleRate, elapsedMs);
+  }
+
+  function ready(to: string, rate: number, elapsedMs?: number) {
     meeting =
       deps.meet?.(to, actor, {
+        ...(live ? { liveContext: live.context } : {}),
         ...(elapsedMs === undefined ? {} : { elapsedMs }),
         // The person called again, as after a drop this side has not noticed.
         replaced: () => close({ type: "ended" }, "replaced"),
@@ -380,19 +432,23 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
     limit = setTimeout(() => fail("time-limit"), left);
     // Rome says a minute before the limit that the call is nearly over.
     if (left > TIME_LEFT_WARNING_MS) {
-      warning = setTimeout(() => conversation.timeNearlyUp(), left - TIME_LEFT_WARNING_MS);
+      warning = setTimeout(
+        () => (live ? live.warn() : conversation.timeNearlyUp()),
+        left - TIME_LEFT_WARNING_MS,
+      );
     }
-    reply({ type: "ready", sampleRate: spoken.session.format.sampleRate });
-    conversation.ready();
+    reply({ type: "ready", sampleRate: rate });
+    if (!live) conversation.ready();
     reply({ type: "state", state: "listening" });
   }
 
   ws.on("message", (data: RawData, isBinary) => {
     if (closed) return;
     if (isBinary) {
-      if (!starting && !stream) return fail("bad-request");
+      if (!starting && !stream && !live) return fail("bad-request");
       const chunk = toBytes(data);
       if (!accept(chunk)) return;
+      if (live) return live.audio(chunk);
       conversation.listened();
       if (stream) stream.sendAudio(chunk);
       else early.push(chunk);
@@ -410,7 +466,7 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       if (!meeting && chatId) deps.hangUp?.(chatId, actor);
       return close({ type: "ended" });
     }
-    if (starting || stream) return fail("bad-request");
+    if (starting || stream || live) return fail("bad-request");
     chatId = message.data.chatId;
     pace = { since: Date.now(), sampleRate: message.data.sampleRate };
     alive = setInterval(() => reply({ type: "alive" }), VOICE_CONVERSATION_ALIVE_INTERVAL_MS);
