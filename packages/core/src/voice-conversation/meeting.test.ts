@@ -146,3 +146,11 @@ describe("a voice conversation's meeting", () => {
     expect(t.kept[0]).toBeGreaterThanOrEqual(5_000);
   });
 });
+
+it("keeps the remaining live transcript for the ending turn without starting another speaker", () => {
+  const t = setup({ liveContext: () => "first" });
+  expect(t.turns).toHaveLength(0);
+  t.meeting.leave("lost");
+  t.call({ liveContext: () => "second" }).leave("ended");
+  expect(t.turns.map((turn) => turn.prompt)).toEqual([MEETING_END_PROMPT + "firstsecond"]);
+});

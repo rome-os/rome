@@ -904,3 +904,211 @@ describe("voice conversation socket", () => {
     });
   });
 });
+
+describe("personal live calls", () => {
+  const actor: SessionActor = { kind: "guardian", via: "cookie", userId: "seat" };
+  function setup(open: () => Promise<WebSocket | null>) {
+    const ear = standInTranscriber();
+    const mouth = standInSpeaker();
+    const notes: string[] = [];
+    const prompts: string[] = [];
+    const subscribers = new Set<(message: AddedMessage) => void>();
+    let finish!: () => void;
+    const job = new Promise<boolean>((resolve) => {
+      finish = () => resolve(true);
+    });
+    const deps: VoiceConversationDeps = {
+      canTalkIn: async () => true,
+      speaker: mouth.source,
+      listening: {
+        open: async () => ({
+          ok: true,
+          source: { transcriber: ear.transcriber, romeCloudSessionId: "fallback" },
+        }),
+      },
+      voiceTerms: async () => [],
+      send: async () => {
+        throw new Error("old send should not run");
+      },
+      watch(fn) {
+        subscribers.add(fn);
+        return () => subscribers.delete(fn);
+      },
+      live: {
+        source: { open },
+        store: async (_chat, role, _id, text) => {
+          notes.push(role + ":" + text);
+        },
+        handoff: async (_chat, prompt) => {
+          prompts.push(prompt);
+          return job;
+        },
+      },
+    };
+    const deliver = (id: string, sessionId = "chat-1") => {
+      for (const listener of subscribers)
+        listener({
+          id,
+          sessionId,
+          turnId: "turn",
+          role: "assistant",
+          content: JSON.stringify([{ type: "text", content: id }]),
+        });
+    };
+    return { deps, mouth, ear, notes, prompts, finish, deliver, subscribers };
+  }
+  const start = JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16000 });
+  it("checks the caller’s own preference and falls back for either role on failure", async () => {
+    const open = rs.fn(async () => {
+      throw new Error("unavailable");
+    });
+    for (const caller of [
+      { kind: "visitor" as const, accountId: "member", email: "member@example.org" },
+      actor,
+    ]) {
+      const { deps, ear } = setup(open);
+      const { client, messages, closed } = await connect(deps, caller);
+      client.send(start);
+      await until(() => messages.some((m) => m.type === "ready"));
+      expect(ear.opened.length).toBe(1);
+      client.close();
+      await closed;
+    }
+    expect(open.mock.calls).toEqual([["visitor:member"], ["guardian"]]);
+  });
+  it("streams only live audio, keeps work running, retries interrupted results in order and ignores duplicates", async () => {
+    const remote = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    servers.push({
+      close: () => {
+        for (const peer of remote.clients) peer.terminate();
+        remote.close();
+      },
+    });
+    await new Promise<void>((r) => remote.once("listening", r));
+    const socket = new WebSocket("ws://127.0.0.1:" + (remote.address() as AddressInfo).port);
+    await new Promise<void>((r) => socket.once("open", r));
+    const peer = [...remote.clients][0]!;
+    const incoming: Array<{ type: string; content: string; done?: boolean }> = [];
+    const frames: number[] = [];
+    peer.on("message", (d, binary) => {
+      if (binary) frames.push((d as Buffer).length);
+      else incoming.push(JSON.parse(d.toString()));
+    });
+    const emit = (type: string, fields: object = {}) =>
+      peer.send(JSON.stringify({ type, ...fields }));
+    const events = () => incoming.filter((m) => m.type === "event");
+    let selected = true;
+    const open = rs.fn(async () => (selected ? socket : null));
+    const h = setup(open);
+    const { messages, client, audio, closed } = await connect(h.deps, actor);
+    client.send(start);
+    client.send(Buffer.alloc(96000));
+    await until(() => frames.length === 2 && messages.some((m) => m.type === "ready"));
+    expect(frames).toEqual([65536, 30464]);
+    expect(h.ear.opened).toHaveLength(0);
+    expect(h.mouth.choices).toHaveLength(0);
+    emit("user_input", { text: "查日程" });
+    for (let i = 0; i < 2; i++)
+      emit("tool_call", {
+        name: "ask_concierge",
+        call_id: "ask",
+        arguments: '{"request":"invented action"}',
+      });
+    await until(() => incoming.some((m) => m.type === "tool_result"));
+    expect(h.prompts).toHaveLength(1);
+    expect(h.prompts[0]).toContain("查日程");
+    expect(h.prompts[0]).not.toContain("invented action");
+    expect(h.prompts[0]).toContain("NOT approval");
+    function speak(index: number, text: string, size: number) {
+      const key = { output_index: index };
+      emit("agent_output_start", key);
+      emit("agent_output_text", { ...key, text });
+      emit("agent_output_text_end", key);
+      emit("agent_output_audio", { ...key, audio: Buffer.alloc(size).toString("base64") });
+      emit("agent_output_end", key);
+    }
+    speak(0, "checking", 48000);
+    await until(() => audio.length === 1);
+    selected = false; // The current call keeps its line.
+    emit("agent_output_cancel", { output_index: 0 });
+    emit("agent_output_heard", { output_index: 0, text: "check" });
+    emit("user_input", { text: "Thanks" });
+    await until(() => messages.some((m) => m.type === "clear"));
+    speak(9, "ok", 480);
+    await until(() => h.notes.includes("assistant:ok"));
+    h.finish();
+    h.deliver("other", "another-chat");
+    h.deliver("first");
+    h.deliver("first");
+    h.deliver("second");
+    h.deliver("third");
+    await until(() => events().length === 1);
+    expect(events()[0]?.content).toContain("first");
+    emit("event_recorded", { source: "system", content: events().at(-1)?.content });
+    speak(1, "first", 48000);
+    speak(8, "discarded", 48000);
+    await until(() => audio.length === 4);
+    emit("agent_output_cancel", { output_index: 1 });
+    emit("agent_output_heard", { output_index: 1, text: "" });
+    await until(() => events().length === 2);
+    expect(events()[1]?.content).toContain("Reminder for Concierge result #1");
+    expect(incoming).toContainEqual({ type: "position", output_index: 8, done: true, played_s: 0 });
+    emit("event_recorded", { source: "system", content: events().at(-1)?.content });
+    speak(2, "first", 480);
+    await until(() => events().length === 3);
+    expect(events()[2]?.content).toContain("second");
+    emit("event_recorded", { source: "system", content: events().at(-1)?.content });
+    emit("user_hearing", { nonfinal: "Hi" });
+    emit("user_input", { text: "Hi" });
+    await new Promise((r) => setTimeout(r, 1100));
+    expect(events()).toHaveLength(3);
+    speak(3, "hello", 480);
+    await until(() => events().length === 4);
+    expect(events()[3]?.content).toContain("Reminder for Concierge result #2");
+    emit("event_recorded", { source: "system", content: events().at(-1)?.content });
+    await until(() => events().length === 5);
+    expect(events()[4]?.content).toContain("third");
+    speak(4, "second", 48000);
+    await until(() => audio.length === 7);
+    emit("agent_output_cancel", { output_index: 4 });
+    emit("event_recorded", { source: "system", content: events().at(-1)?.content });
+    await until(() => events().length === 6);
+    expect(events()[5]?.content).toContain(
+      "Reminder for Concierge result #3 and all earlier unfinished Concierge results",
+    );
+    speak(5, "second", 48000);
+    await until(() => audio.length === 8);
+    emit("agent_output_cancel", { output_index: 5 });
+    await until(() => events().length === 7);
+    expect(events()[6]?.content).toBe(events()[5]?.content);
+    speak(6, "second", 480);
+    await until(() => h.notes.includes("assistant:second"));
+    expect(h.notes).toEqual([
+      "user:查日程",
+      "assistant:check",
+      "user:Thanks",
+      "assistant:ok",
+      "assistant:first",
+      "user:Hi",
+      "assistant:hello",
+      "assistant:second",
+    ]);
+    expect(events()).toHaveLength(7);
+    expect(h.mouth.said).toEqual([]);
+    socket.emit("error", new Error("transport"));
+    await closed;
+    expect(messages).toContainEqual({ type: "error", reason: "listening-failed" });
+    expect(h.subscribers.size).toBe(0);
+    // The same guardian calls again on the same instance after switching back.
+    const next = await connect(h.deps, actor);
+    next.client.send(start);
+    next.client.send(Buffer.from([3, 4]));
+    await until(() => next.messages.some((m) => m.type === "ready"));
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(h.ear.opened).toHaveLength(1);
+    expect(h.ear.audio).toEqual([[3, 4]]);
+    expect(h.mouth.choices).toHaveLength(1);
+    next.client.close();
+    await next.closed;
+  }, 20000);
+});

@@ -41,6 +41,7 @@ export interface MeetingTurnOptions {
 
 /** One connection to a meeting. */
 export interface MeetingLine {
+  liveContext?: () => string;
   /**
    * How long the call has lasted already, when it goes on after a lost
    * connection. Read only when Rome no longer has the meeting, as after a
@@ -92,7 +93,8 @@ export function beginMeeting(
   const now = running.get(key);
   if (now) return now.join(line);
   // A call that goes on after Rome itself restarted: its agent knows.
-  let told = line.elapsedMs !== undefined;
+  let told = line.elapsedMs !== undefined || Boolean(line.liveContext);
+  const contexts: Array<() => string> = [];
   const startedAt = Date.now() - (line.elapsedMs ?? 0);
   let over = false;
   const tell = (prompt: string, options: Omit<MeetingTurnOptions, "actor">) =>
@@ -125,9 +127,13 @@ export function beginMeeting(
     running.delete(key);
     // An agent never told of the meeting has none to end.
     if (!told) return;
-    void tell(MEETING_END_PROMPT, { inputLabel: "Meeting ended", pushLevel: "active" });
+    void tell(MEETING_END_PROMPT + contexts.map((context) => context()).join(""), {
+      inputLabel: "Meeting ended",
+      pushLevel: "active",
+    });
   };
   const join = (mine: MeetingLine): Meeting => {
+    if (mine.liveContext) contexts.push(mine.liveContext);
     clearTimeout(waiting);
     const before = current;
     current = mine;
