@@ -937,6 +937,7 @@ describe("personal live calls", () => {
       },
       live: {
         source: { open },
+        ownerOfChat: async () => "guardian",
         store: async (_chat, role, _id, text) => {
           notes.push(role + ":" + text);
         },
@@ -980,11 +981,14 @@ describe("personal live calls", () => {
     const open = rs.fn(async () => {
       throw new Error("unavailable");
     });
-    for (const caller of [
-      { kind: "visitor" as const, accountId: "member", email: "member@example.org" },
-      actor,
-    ]) {
+    const member = { kind: "visitor" as const, accountId: "member", email: "member@example.org" };
+    for (const [caller, owner] of [
+      [member, "guardian"],
+      [member, "visitor:member"],
+      [actor, "guardian"],
+    ] as const) {
       const { deps, ear } = setup(open);
+      deps.live!.ownerOfChat = async () => owner;
       const { client, messages, closed } = await connect(deps, caller);
       client.send(start);
       await until(() => messages.some((m) => m.type === "ready"));

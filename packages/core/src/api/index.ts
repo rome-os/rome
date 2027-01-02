@@ -481,6 +481,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
               ? {
                   live: {
                     source: deps.liveVoice,
+                    ownerOfChat: (id) => concierge.ownerOfLiveChat(id),
                     resume: (id, actor) => resumeLive(meetings, id, actor),
                     handoff: async (id, prompt, actor) => {
                       const owner = privateOwnerOf(await deps.webchatRepo.getSession(id));

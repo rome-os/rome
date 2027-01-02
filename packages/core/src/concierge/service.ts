@@ -2341,6 +2341,13 @@ export class ConciergeService {
     return stored?.id ?? null;
   }
 
+  /** The queue can outlive the topic a voice turn was sent to. */
+  async beforeBackendTurn(params: TurnParams): Promise<void> {
+    await this.followDefault(params.threadId);
+    if (params.onlyHere && !(await this.conciergeChat(params.threadId)))
+      throw new Error("The original Concierge chat is no longer available");
+  }
+
   /**
    * Where a Concierge turn runs, decided when it is sent: the chat it names
    * while that is a live Concierge chat, else the main chat. A chat that never

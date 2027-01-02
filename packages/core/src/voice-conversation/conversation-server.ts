@@ -53,6 +53,7 @@ const AUDIO_SLACK_MS = 5_000;
 export interface VoiceConversationDeps {
   live?: {
     source: LiveSource;
+    ownerOfChat(chatId: string): Promise<string | null>;
     resume?: (chatId: string, actor: SessionActor) => boolean | undefined;
     handoff(chatId: string, prompt: string, actor: SessionActor): Promise<boolean>;
     store(
@@ -325,7 +326,12 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
     if (closed) return;
     const waiting: AddedMessage[] = [];
     const owner = sessionOwnerKey(actor);
-    let openingLive = Boolean(owner && deps.live && sampleRate === 16000);
+    // A backend retry with no linked prompt acts for the chat owner. Classic
+    // links the caller's input to its turn even in someone else's chat.
+    let openingLive = Boolean(
+      owner && deps.live && sampleRate === 16000 && owner === (await deps.live.ownerOfChat(to)),
+    );
+    if (closed) return;
     stopWatching =
       deps.watch?.((message) => {
         if (message.sessionId !== to) return;

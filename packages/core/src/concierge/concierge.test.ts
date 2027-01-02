@@ -8317,8 +8317,10 @@ describe("Concierge chats", () => {
   it("does not redirect a voice turn when its topic closes before backend delivery", async () => {
     const s = setup({ startEvents: false });
     s.onBackendTurn(async (params) => {
+      const queued = await s.service.resolveTurn(params);
       s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), archivedAt: new Date() });
-      await s.service.resolveTurn(params);
+      await expect(s.service.resolveTurn(params)).rejects.toThrow("original Concierge chat");
+      await s.service.beforeBackendTurn(queued);
     });
     await expect(s.service.runTurnInChat(TOPIC_CHAT, "Voice request", {})).rejects.toThrow(
       "The original Concierge chat is no longer available",

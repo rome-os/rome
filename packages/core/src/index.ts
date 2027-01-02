@@ -2215,7 +2215,7 @@ async function main() {
 
   const backendTurnRunner = createBackendTurnRunner({
     resolveTurn: (params) => concierge.resolveTurn(params),
-    beforeTurn: ({ threadId }) => concierge.followDefault(threadId),
+    beforeTurn: (params) => concierge.beforeBackendTurn(params),
     agentRunner,
     // `channels` is built once every service is registered, further down;
     // no backend turn runs before boot completes.
