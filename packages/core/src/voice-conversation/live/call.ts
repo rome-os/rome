@@ -195,7 +195,10 @@ export function liveCall(socket: WebSocket, call: Call) {
             "Reminder for " +
             id +
             ": report only what the caller has not heard yet, at the next pause. Stay silent if complete or declined.";
-          continuation = reminder;
+          continuation =
+            "Reminder for " +
+            id +
+            " and all earlier unfinished Concierge results: at the next pause, resume only unheard parts in order. Skip completed or declined results.";
           remindAt = now + 3000;
         }
         return;
