@@ -5,7 +5,8 @@ import {
   voiceConversationPreviewSchema,
   voiceConversationSettingsSchema,
 } from "@rome/api-types/voice-conversation";
-import { currentSessionActor, sessionOwnerKey } from "../../access/session-actor.js";
+import { currentSessionActor, isPerson, sessionOwnerKey } from "../../access/session-actor.js";
+import { bySignedInSession } from "../../access/team.js";
 import { setOmnio, usesOmnio } from "../../voice-conversation/live/mode.js";
 import { NO_VOICE_INPUT } from "../../voice-input/index.js";
 import { speakSample } from "../../voice-output/speak-sample.js";
@@ -44,8 +45,9 @@ export function voiceConversationRoutes(
     return c.json({ mode: (await usesOmnio(deps.settingsRepo, owner)) ? "omnio" : "classic" });
   });
   app.put("/voice-conversation/mode", async (c) => {
-    const owner = sessionOwnerKey(await currentSessionActor());
-    if (!owner) return c.json({ error: "Forbidden" }, 403);
+    const actor = await currentSessionActor();
+    if (!isPerson(actor) || !bySignedInSession(actor)) return c.json({ error: "Forbidden" }, 403);
+    const owner = sessionOwnerKey(actor);
     const parsed = voiceConversationModeSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "Invalid call mode" }, 400);
     if (parsed.data.mode === "omnio" && !(await available()))

@@ -3635,6 +3635,17 @@ describe("Webchat API", () => {
     return id;
   };
 
+  it("rejects read-only forks and shared app chats for speech", async () => {
+    const { runtime } = createWebchatRuntime(deps);
+    const id = await conciergeTopic();
+    const chat = await deps.webchatRepo.getSession(id);
+    const read = rs.spyOn(deps.webchatRepo, "getSession");
+    read.mockResolvedValueOnce({ ...chat!, type: "fork" });
+    expect(await runtime.canSendSpoken(id)).toBe(false);
+    read.mockResolvedValueOnce({ ...chat!, agentName: "core:app-visitor" });
+    expect(await runtime.canSendSpoken(id)).toBe(false);
+  });
+
   it("refuses more spoken lines after a topic is archived", async () => {
     const { runtime } = createWebchatRuntime(deps);
     const id = await conciergeTopic();

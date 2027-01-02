@@ -41,7 +41,9 @@ import {
   currentChatOwner,
   type SessionActor,
   sessionActorMiddleware,
+  sessionOwnerKey,
 } from "../access/session-actor.js";
+import { privateOwnerOf } from "../webchat/privacy.js";
 import { needsNoEntry } from "./ways-in.js";
 import { admitVisitorAt } from "./routes/visitor-chat.js";
 import { healthRoutes } from "./routes/health.js";
@@ -480,12 +482,16 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
                   live: {
                     source: deps.liveVoice,
                     resume: (id, actor) => resumeLive(meetings, id, actor),
-                    handoff: (id, prompt, actor) =>
-                      concierge.runTurnInChat(id, prompt, {
+                    handoff: async (id, prompt, actor) => {
+                      const owner = privateOwnerOf(await deps.webchatRepo.getSession(id));
+                      return concierge.runTurnInChat(id, prompt, {
                         actor,
                         inputLabel: "Voice request",
-                        pushLevel: "active",
-                      }),
+                        ...(owner && owner === sessionOwnerKey(actor)
+                          ? { pushLevel: "active" as const }
+                          : {}),
+                      });
+                    },
                     store: async (chatId, role, id, text, actor) => {
                       if (role === "user") await deps.voidAccountCodesIn(text);
                       if (!(await webchatRuntime.canSendSpoken(chatId)))

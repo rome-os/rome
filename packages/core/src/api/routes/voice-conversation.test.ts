@@ -94,6 +94,8 @@ describe("voice conversation settings", () => {
     expect(await read(guardian)).toEqual({ mode: "classic" });
     expect((await call(first, path, put({ mode: "omnio", owner: "guardian" }))).status).toBe(400);
     expect((await call({ kind: "anonymous" }, path, put({ mode: "omnio" }))).status).toBe(403);
+    const local = { ...guardian, via: "loopback" as const };
+    expect((await call(local, path, put({ mode: "omnio" }))).status).toBe(403);
     await Promise.all([
       call(first, path, put({ mode: "omnio" })),
       call(guardian, path, put({ mode: "omnio" })),
