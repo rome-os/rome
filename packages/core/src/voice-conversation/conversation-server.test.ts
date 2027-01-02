@@ -1041,6 +1041,7 @@ describe("personal live calls", () => {
     h.deliver("first");
     h.deliver("first");
     h.deliver("second");
+    h.deliver("third");
     await until(() => events().length === 1);
     expect(events()[0]?.content).toContain("first");
     emit("event_recorded", { source: "system", content: events().at(-1)?.content });
@@ -1065,11 +1066,16 @@ describe("personal live calls", () => {
     await until(() => events().length === 4);
     expect(events()[3]?.content).toContain("Reminder for Concierge result #2");
     emit("event_recorded", { source: "system", content: events().at(-1)?.content });
+    await until(() => events().length === 5);
+    expect(events()[4]?.content).toContain("third");
+    emit("event_recorded", { source: "system", content: events().at(-1)?.content });
     speak(4, "second", 48000);
     await until(() => audio.length === 7);
     emit("agent_output_cancel", { output_index: 4 });
-    await until(() => events().length === 5);
-    expect(events()[4]?.content).toContain("Reminder for Concierge result #2");
+    await until(() => events().length === 6);
+    expect(events()[5]?.content).toContain(
+      "Reminder for Concierge result #3 and all earlier unfinished Concierge results",
+    );
     speak(5, "second", 480);
     await until(() => h.notes.includes("assistant:second"));
     expect(h.notes).toEqual([
@@ -1082,7 +1088,7 @@ describe("personal live calls", () => {
       "assistant:hello",
       "assistant:second",
     ]);
-    expect(events()).toHaveLength(5);
+    expect(events()).toHaveLength(6);
     expect(h.mouth.said).toEqual([]);
     socket.emit("error", new Error("transport"));
     await closed;
