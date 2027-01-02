@@ -2,7 +2,13 @@ import { useMemo, useRef, type ReactNode } from "react";
 import { Badge } from "@rome-os/ui/badge";
 import { Card } from "@rome-os/ui/card";
 import { cn } from "@rome-os/ui/cn";
-import { Section, SectionHeader, SectionHeading, SectionTitle } from "@rome-os/ui/page";
+import {
+  Section,
+  SectionDescription,
+  SectionHeader,
+  SectionHeading,
+  SectionTitle,
+} from "@rome-os/ui/page";
 import { Skeleton } from "@rome-os/ui/skeleton";
 import { DeviceMenu } from "./device-manage.js";
 import { platformOf } from "./format.js";
@@ -378,6 +384,10 @@ export function NodeDevices({
           <SectionTitle id="node-devices-title" className="sr-only">
             {m.title}
           </SectionTitle>
+          {/* Without devices, the setup content says what to do instead. */}
+          {(!ready || listed.length > 0) && (
+            <SectionDescription>{m.description}</SectionDescription>
+          )}
           <ServiceProblem socket={socket} m={m} />
         </SectionHeading>
       </SectionHeader>

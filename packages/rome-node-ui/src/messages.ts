@@ -9,6 +9,8 @@ export interface NodeUiMessages {
   /** The Gateway connections that need attention. A healthy one shows no text. */
   gateway: Record<Extract<NodeConnectionStatus, "retrying" | "revoked" | "superseded">, string>;
   title: string;
+  /** Whose devices the page lists, and which Romes share them. */
+  description: string;
   /** Names the placeholder cards while the device list loads. */
   loading: string;
   status: Record<NodeDeviceStatus, string>;
@@ -115,6 +117,7 @@ const en: NodeUiMessages = {
     superseded: "Gateway connection replaced",
   },
   title: "Devices",
+  description: "Devices linked to your Rome Cloud account, shared by all your Romes.",
   loading: "Loading devices…",
   status: {
     connected: "Connected",
@@ -162,7 +165,7 @@ const en: NodeUiMessages = {
     removeTitle: "Remove {name}?",
     removeLead: "This can't be undone.",
     removeActive: [
-      "Your agent can't use {name} anymore.",
+      "None of your Romes can use {name} anymore.",
       "To add it back, reconnect it. It returns as a new device.",
     ],
     removeOnCloud: "Remove on Rome Cloud",
@@ -236,6 +239,7 @@ const zhCN: NodeUiMessages = {
     superseded: "Gateway 连接已被替换",
   },
   title: "设备",
+  description: "已关联到你 Rome Cloud 账号的设备，你的所有 Rome 共用。",
   loading: "正在加载设备…",
   status: {
     connected: "已连接",
@@ -282,7 +286,7 @@ const zhCN: NodeUiMessages = {
     removeTitle: "移除 {name}？",
     removeLead: "此操作无法撤销。",
     removeActive: [
-      "你的 Agent 将不能再使用 {name}。",
+      "你的所有 Rome 都不能再用 {name}。",
       "要加回来，需要重新连接，它会作为一台新设备出现。",
     ],
     removeOnCloud: "在 Rome Cloud 上移除",
@@ -353,6 +357,7 @@ const zhHant: NodeUiMessages = {
     superseded: "Gateway 連線已被取代",
   },
   title: "裝置",
+  description: "已連結到你 Rome Cloud 帳號的裝置，由你的所有 Rome 共用。",
   loading: "正在載入裝置…",
   status: { connected: "已連線", not_connected: "未連線", unknown: "未知" },
   statsUnavailable: "重新啟動裝置服務後即可顯示指令統計。",
@@ -391,7 +396,7 @@ const zhHant: NodeUiMessages = {
     removeTitle: "要移除 {name} 嗎？",
     removeLead: "這項操作無法復原。",
     removeActive: [
-      "你的 Agent 將無法再使用 {name}。",
+      "你的所有 Rome 都無法再使用 {name}。",
       "重新連線即可將它加回。它會以新裝置的身分出現。",
     ],
     removeOnCloud: "在 Rome Cloud 上移除",
@@ -463,6 +468,7 @@ const ja: NodeUiMessages = {
     superseded: "Gateway 接続が置き換えられました",
   },
   title: "デバイス",
+  description: "Rome Cloud アカウントにリンクされたデバイスです。すべての Rome で共有されます。",
   loading: "デバイスを読み込み中…",
   status: { connected: "接続済み", not_connected: "未接続", unknown: "不明" },
   statsUnavailable: "デバイスサービスを再起動するとコマンド数が表示されます。",
@@ -503,7 +509,7 @@ const ja: NodeUiMessages = {
     removeTitle: "{name} を削除しますか？",
     removeLead: "この操作は取り消せません。",
     removeActive: [
-      "エージェントは {name} を使用できなくなります。",
+      "すべての Rome で {name} を使用できなくなります。",
       "再接続すると、新しいデバイスとして追加されます。",
     ],
     removeOnCloud: "Rome Cloud で削除",
