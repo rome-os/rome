@@ -11942,3 +11942,61 @@ describe("scheduled tasks", () => {
     });
   });
 });
+
+it("routes a live handoff to the real topic Concierge with its guardian", async () => {
+  const { liveCall } = await import("../voice-conversation/live/call.js");
+  const { EventEmitter } = await import("node:events");
+  const socket = Object.assign(new EventEmitter(), {
+    readyState: 1,
+    send: rs.fn(),
+    close: rs.fn(),
+  });
+  const s = setup({ startEvents: false });
+  const actor: SessionActor = { kind: "guardian", via: "cookie", userId: "seat" };
+  let finish!: () => void;
+  const gate = new Promise<void>((r) => {
+    finish = r;
+  });
+  s.onBackendTurn(async () => {
+    await gate;
+    return "completed" as const;
+  });
+  const handoffs: Promise<boolean>[] = [];
+  const live = liveCall(socket as unknown as import("ws").WebSocket, {
+    audio: () => {},
+    reply: () => {},
+    end: () => {},
+    store: async () => {},
+    fail: () => {
+      throw new Error("live failure");
+    },
+    handoff: (prompt) => {
+      const job = s.service.runTurnInChat(TOPIC_CHAT, prompt, {
+        actor,
+        inputLabel: "Voice request",
+        pushLevel: "active",
+      });
+      handoffs.push(job);
+      return job;
+    },
+  });
+  function emit(type: string, body: object) {
+    socket.emit("message", Buffer.from(JSON.stringify({ type, ...body })));
+  }
+  try {
+    emit("user_input", { text: "Am I free on Thursday?" });
+    emit("tool_call", { call_id: "one", name: "ask_concierge", arguments: "{}" });
+    await rs.waitFor(() =>
+      expect(s.backendTurns.at(-1)?.prompt).toContain("Am I free on Thursday?"),
+    );
+    expect(s.turnOptions.at(-1)?.actor).toEqual(actor);
+    expect(s.backendTurns.at(-1)?.threadId).toBe(TOPIC_CHAT);
+    emit("user_input", { text: "OK" });
+    live.close();
+    finish();
+    expect(await handoffs[0]).toBe(true);
+  } finally {
+    finish();
+    live.close();
+  }
+});

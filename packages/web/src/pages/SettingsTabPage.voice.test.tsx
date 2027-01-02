@@ -28,6 +28,7 @@ function renderAdvanced(
       asked += 1;
       return voiceInput();
     }
+    if (url === "/api/voice-conversation/mode") return Response.json({ mode: "classic" });
     if (url === "/api/voice-input/terms") return Response.json({ send: false, exists: true });
     if (url === "/api/public-access")
       return Response.json({ allowedApps: [], cloudEmailAccess: {} });
@@ -67,6 +68,12 @@ function renderAdvanced(
 }
 
 describe("SettingsPage Advanced voice group", () => {
+  it("shows the disabled mode selector without granting voice access", async () => {
+    renderAdvanced(() => Response.json({ available: false, place: null }), { retry: 0 });
+    const field = await screen.findByRole("combobox", { name: "Call mode" });
+    expect((field as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText("Voice terms")).toBeNull();
+  });
   it("asks again whether voice input is available rather than trusting an old answer", async () => {
     // The composer read it earlier, before the account could use voice input.
     const { asked } = renderAdvanced(() => Response.json({ available: true, place: null }), {

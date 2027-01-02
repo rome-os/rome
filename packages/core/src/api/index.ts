@@ -474,6 +474,32 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
             dashboardAccess: deps.dashboardAccessState,
             listening: deps.voiceInput ?? NO_VOICE_INPUT,
             speaker: deps.speaker,
+            ...(deps.liveVoice && concierge
+              ? {
+                  live: {
+                    source: deps.liveVoice,
+                    handoff: (id, prompt, actor) =>
+                      concierge.runTurnInChat(id, prompt, {
+                        actor,
+                        inputLabel: "Voice request",
+                        pushLevel: "active",
+                      }),
+                    store: async (chatId, role, id, text, actor) => {
+                      const parts = [{ type: "text" as const, content: text }];
+                      if (role === "user")
+                        await deps.webchatRepo.addMessage(
+                          id,
+                          chatId,
+                          role,
+                          JSON.stringify(parts),
+                          null,
+                          actor,
+                        );
+                      else await deps.webchatRepo.addSentMessage(id, chatId, parts, null);
+                    },
+                  },
+                }
+              : {}),
             speaking: () => readSpeakingPick(deps.settingsRepo),
             ...(deps.speakingChanges ? { speakingChanges: deps.speakingChanges } : {}),
             canTalkIn: (chatId) => webchatRuntime.canSendSpoken(chatId),

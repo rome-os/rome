@@ -7,6 +7,7 @@ import type { ConnectionIntros } from "../concierge/connection-intros.js";
 import type { CommitCredit } from "../commit-credit/wiring.js";
 import type { ChatProviders } from "../webchat/chat-providers.js";
 import type { NextModel } from "../webchat/next-model.js";
+import type { LiveSource } from "../voice-conversation/live/source.js";
 import type { VoiceInputSource } from "../voice-input/index.js";
 import type { SpeakerSource } from "../voice-output/speaker-source.js";
 import type { OverSpeechJudge } from "../voice-conversation/over-speech.js";
@@ -324,6 +325,7 @@ export interface ApiDeps {
   commitCreditCard?: Pick<CommitCredit, "card" | "answerCardsThrough">;
   /** The chats the guardian's phone app holds open on the live-events socket. */
   phoneWatching?: PhoneWatching;
+  liveVoice?: LiveSource;
   /** Where each listening session's speech becomes text, as Rome Cloud grants it. */
   voiceInput?: VoiceInputSource;
   /** Where voice conversation mode's speaking sessions come from. Only a conversation opens one. */

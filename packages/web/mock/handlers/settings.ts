@@ -239,6 +239,7 @@ const aiToolsMockState =
 const mockQuery = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
 /** `?voice=on` on the mock dashboard's URL offers voice in Settings, and `?voice=signed-out`
  *  offers it while Rome Cloud refuses this Rome. Nothing listens or speaks. */
+let mode = "classic";
 const offersVoice = mockQuery.has("voice");
 const voiceSignedOut = mockQuery.get("voice") === "signed-out";
 
@@ -695,6 +696,11 @@ export const settingsHandlers = [
   http.get("/api/voice-conversation", () =>
     HttpResponse.json({ available: offersVoice } satisfies VoiceConversationInfo),
   ),
+  http.get("/api/voice-conversation/mode", () => HttpResponse.json({ mode })),
+  http.put("/api/voice-conversation/mode", async ({ request }) => {
+    mode = ((await request.json()) as { mode: string }).mode;
+    return HttpResponse.json({ mode });
+  }),
   http.get("/api/voice-conversation/settings", () =>
     HttpResponse.json({ voice: VOICE_CONVERSATION_VOICES[0].id, speed: 1 }),
   ),

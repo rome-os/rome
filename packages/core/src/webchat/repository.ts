@@ -2614,6 +2614,7 @@ export class WebChatRepository {
     role: string,
     content: string,
     turnId: string | null = null,
+    actor?: SessionActor,
   ) {
     assertWidgetAloneInContent(content);
     const accounting = traceAccountingColumns(role, content);
@@ -2625,6 +2626,7 @@ export class WebChatRepository {
           sessionId,
           turnId,
           role,
+          actor: actor ?? null,
           content,
           cacheReadTokens: accounting?.hasAccounting ? accounting.cacheReadTokens : null,
           cacheWriteTokens: accounting?.hasAccounting ? accounting.cacheWriteTokens : null,

@@ -387,6 +387,14 @@ describe("Settings API", () => {
     expect(await deps.settingsRepo.get("theme")).toBe("light");
   });
 
+  it("keeps other callers' modes out of the shared settings", async () => {
+    const key = "voiceMode.omnioCallers";
+    await deps.settingsRepo.set(key, ["visitor:one"]);
+    expect(await (await app.request("/settings")).text()).not.toContain(key);
+    expect((await putSettings(app, { [key]: [] })).status).toBe(400);
+    expect(await deps.settingsRepo.get(key)).toEqual(["visitor:one"]);
+  });
+
   it("keeps the speech sessions and their credentials out of the generic read and write", async () => {
     const stored = [{ sessionId: "speech-1", token: "speech-token" }];
     await deps.settingsRepo.set(SPEECH_SESSIONS_SETTING_KEY, stored);

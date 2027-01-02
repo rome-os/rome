@@ -1,9 +1,12 @@
 import { Hono } from "hono";
 import {
   type VoiceConversationInfo,
+  voiceConversationModeSchema,
   voiceConversationPreviewSchema,
   voiceConversationSettingsSchema,
 } from "@rome/api-types/voice-conversation";
+import { currentSessionActor, sessionOwnerKey } from "../../access/session-actor.js";
+import { setOmnio, usesOmnio } from "../../voice-conversation/live/mode.js";
 import { NO_VOICE_INPUT } from "../../voice-input/index.js";
 import { speakSample } from "../../voice-output/speak-sample.js";
 import {
@@ -32,6 +35,23 @@ export function voiceConversationRoutes(
 
   app.get("/voice-conversation", async (c) => {
     return c.json({ available: await available() } satisfies VoiceConversationInfo);
+  });
+
+  app.get("/voice-conversation/mode", async (c) => {
+    const owner = sessionOwnerKey(await currentSessionActor());
+    if (!owner) return c.json({ error: "Forbidden" }, 403);
+    c.header("Cache-Control", "no-store");
+    return c.json({ mode: (await usesOmnio(deps.settingsRepo, owner)) ? "omnio" : "classic" });
+  });
+  app.put("/voice-conversation/mode", async (c) => {
+    const owner = sessionOwnerKey(await currentSessionActor());
+    if (!owner) return c.json({ error: "Forbidden" }, 403);
+    const parsed = voiceConversationModeSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid call mode" }, 400);
+    if (parsed.data.mode === "omnio" && !(await available()))
+      return c.json({ error: "Voice unavailable" }, 403);
+    setOmnio(deps.settingsRepo, owner, parsed.data.mode === "omnio");
+    return c.json(parsed.data);
   });
 
   app.get("/voice-conversation/settings", async (c) => {

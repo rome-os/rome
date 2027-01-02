@@ -8,6 +8,7 @@ import { STAND_IN_GUARDIAN_ONLY_WRITE } from "./stand-in-routes.js";
 /** Keyed by method and route pattern, as the route table names them. */
 const BODIES: Record<string, unknown> = {
   "POST /api/approvals/:id/resolve": { action: "approve" },
+  "PUT /api/voice-conversation/mode": { mode: "classic" },
   "PUT /api/voice-conversation/settings": { voice: "Iris", speed: 1 },
   "PUT /api/voice-input/terms": { send: false },
   [STAND_IN_GUARDIAN_ONLY_WRITE]: { confirm: true },

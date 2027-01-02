@@ -51,6 +51,7 @@ import { dirname, join } from "node:path";
 import { fork } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { loadConfig } from "./config.js";
+import { liveSource } from "./voice-conversation/live/source.js";
 import { createVoiceInputSource } from "./voice-input/index.js";
 import { createRomeCloudSpeechCredentials } from "./voice-output/rome-cloud-speech-credentials.js";
 import { createSpeakerSource } from "./voice-output/speaker-source.js";
@@ -3780,6 +3781,7 @@ async function main() {
       romeCreditsProxy: romeCreditsProxyRoutes(config.internalApi.host),
       permissions,
       dashboardAccessState,
+      liveVoice: liveSource(romeCloudAccess, settingsRepo),
       voiceInput: createVoiceInputSource({
         romeCloud: romeCloudAccess,
       }),
