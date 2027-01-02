@@ -191,15 +191,12 @@ export function liveCall(socket: WebSocket, call: Call) {
         if (sent && m.source === "system" && m.content === queue[0]) {
           const id = queue.shift()!.split(":", 1)[0];
           sent = 0;
-          reminder =
-            "Reminder for " +
-            id +
-            ": report only what the caller has not heard yet, at the next pause. Stay silent if complete or declined.";
           continuation =
             "Reminder for " +
             id +
             " and all earlier unfinished Concierge results: at the next pause, resume only unheard parts in order. Skip completed or declined results.";
-          remindAt = now + 3000;
+          if (!reminder) remindAt = now + 3000;
+          reminder = continuation;
         }
         return;
       case "event_rejected":
