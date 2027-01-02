@@ -841,10 +841,6 @@ export class ActionEngine {
           return ref;
         },
       );
-      const newApprovalEntries = replayStore.journal.slice(preloadedEntryCount);
-      if (newApprovalEntries.length > 0) {
-        await this.persistNewEntries(replayStore.journalId, newApprovalEntries);
-      }
       await this.upsertExecutionRecord({
         executionId,
         rootExecutionId,
@@ -907,7 +903,9 @@ export class ActionEngine {
       }
     }
 
-    const newEntries = replayStore.journal.slice(preloadedEntryCount);
+    if (replayStore.journalWrite) await replayStore.journalWrite;
+    const saved = replayStore.persistedEntryCount ?? preloadedEntryCount;
+    const newEntries = replayStore.journal.slice(saved);
     if (newEntries.length > 0) {
       await this.persistNewEntries(replayStore.journalId, newEntries);
     }
@@ -1105,8 +1103,7 @@ export class ActionEngine {
     }
     const journal = await this.journalRepo.loadJournal(rootExecutionId);
     const entry = journal.find((row) => row.sequence === sequence);
-    // A card can be approved before the run that asked has saved its journal.
-    return !entry || entry.status === "pending_approval";
+    return entry?.status === "pending_approval";
   }
 
   /** Ask for approval if needed, then run the call. With `entry`, the call
@@ -2360,7 +2357,7 @@ export class ActionEngine {
     if (entry) {
       entry.result = null;
       entry.status = "pending_approval";
-      await this.updateJournalEntry(store.journalId, entry.sequence, null, "pending_approval");
+      await this.journalRepo.updateEntry(store.journalId, entry.sequence, null, "pending_approval");
       seq = entry.sequence;
     } else {
       seq = store.nextSequence++;
@@ -2372,6 +2369,18 @@ export class ActionEngine {
         result: null,
         status: "pending_approval",
       });
+      // A replay can finish as soon as the card appears. Save its row first,
+      // in order with parallel calls so they never insert the same prefix.
+      const end = store.journal.length;
+      const previous = store.journalWrite ?? Promise.resolve();
+      const write = previous.then(async () => {
+        const start = store.persistedEntryCount ?? store.preloadedEntryCount ?? 0;
+        await this.journalRepo.saveJournal(store.journalId, store.journal.slice(start, end));
+        store.persistedEntryCount = end;
+      });
+      // Only the call that asked owns the error. Later writes can retry the prefix.
+      store.journalWrite = write.catch(() => {});
+      await write;
     }
 
     const description = `Action "${actionName}" requires guardian approval`;

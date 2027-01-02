@@ -63,6 +63,7 @@ interface ActiveDelegatedAction {
   owner: object;
   execution: MainActionWorkerExecution;
   cancelRequested: boolean;
+  approvedSequence?: number;
 }
 
 function eventStreamName(executionId: string): string {
@@ -100,6 +101,20 @@ export class ActionWorkerCoordinator {
       };
     }
 
+    // Main checks and indexes the handoff before it yields. A retry can
+    // have a new execution id while the old worker is still stopping.
+    const { approvedSequence } = payload.context;
+    if (approvedSequence !== undefined) {
+      for (const active of this.byRoot.get(rootExecutionId) ?? []) {
+        if (active.approvedSequence === approvedSequence) {
+          return {
+            type: "error",
+            error: { name: "Error", message: "Approved action handoff already running" },
+          };
+        }
+      }
+    }
+
     let execution: MainActionWorkerExecution;
     try {
       execution = this.host.startDelegatedAction(payload, { onRuntimeEvent });
@@ -112,6 +127,7 @@ export class ActionWorkerCoordinator {
       owner,
       execution,
       cancelRequested: false,
+      approvedSequence,
     };
     this.byExecution.set(executionId, active);
     this.addIndex(this.byOwner, owner, active);
