@@ -8314,6 +8314,17 @@ describe("Concierge chats", () => {
     expect(s.backendTurns).toHaveLength(ran);
   });
 
+  it("does not redirect a voice turn when its topic closes before backend delivery", async () => {
+    const s = setup({ startEvents: false });
+    s.onBackendTurn(async (params) => {
+      s.sessions.set(TOPIC_CHAT, { ...s.sessions.get(TOPIC_CHAT), archivedAt: new Date() });
+      await s.service.resolveTurn(params);
+    });
+    await expect(s.service.runTurnInChat(TOPIC_CHAT, "Voice request", {})).rejects.toThrow(
+      "The original Concierge chat is no longer available",
+    );
+  });
+
   it("opens a topic chat's runtime before its first background turn, as its first message would", async () => {
     const s = setup({ startEvents: false });
     s.deps.sessionRepository.current = (async (key: string) =>
