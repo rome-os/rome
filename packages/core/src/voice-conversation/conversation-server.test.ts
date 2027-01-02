@@ -1007,9 +1007,9 @@ describe("personal live calls", () => {
     await new Promise<void>((r) => socket.once("open", r));
     const peer = [...remote.clients][0]!;
     const incoming: Array<{ type: string; content: string; done?: boolean }> = [];
-    let bytes = 0;
+    const frames: number[] = [];
     peer.on("message", (d, binary) => {
-      if (binary) bytes += d.toString().length;
+      if (binary) frames.push((d as Buffer).length);
       else incoming.push(JSON.parse(d.toString()));
     });
     const emit = (type: string, fields: object = {}) =>
@@ -1020,8 +1020,9 @@ describe("personal live calls", () => {
     const h = setup(open);
     const { messages, client, audio, closed } = await connect(h.deps, actor);
     client.send(start);
-    client.send(Buffer.from([1, 2]));
-    await until(() => bytes === 2 && messages.some((m) => m.type === "ready"));
+    client.send(Buffer.alloc(96000));
+    await until(() => frames.length === 2 && messages.some((m) => m.type === "ready"));
+    expect(frames).toEqual([65536, 30464]);
     expect(h.ear.opened).toHaveLength(0);
     expect(h.mouth.choices).toHaveLength(0);
     emit("user_input", { text: "查日程" });
@@ -1082,7 +1083,12 @@ describe("personal live calls", () => {
     await until(() => events().length === 4);
     expect(events()[3]?.content).toContain("Reminder for Concierge result #2");
     emit("event_recorded", { source: "system", content: events().at(-1)?.content });
-    speak(4, "second", 480);
+    speak(4, "second", 48000);
+    await until(() => audio.length === 7);
+    emit("agent_output_cancel", { output_index: 4 });
+    await until(() => events().length === 5);
+    expect(events()[4]?.content).toContain("Reminder for Concierge result #2");
+    speak(5, "second", 480);
     await until(() => h.notes.includes("assistant:second"));
     expect(h.notes).toEqual([
       "user:查日程",
@@ -1094,7 +1100,7 @@ describe("personal live calls", () => {
       "assistant:hello",
       "assistant:second",
     ]);
-    expect(events()).toHaveLength(4);
+    expect(events()).toHaveLength(5);
     expect(h.mouth.said).toEqual([]);
     socket.emit("error", new Error("transport"));
     await closed;
