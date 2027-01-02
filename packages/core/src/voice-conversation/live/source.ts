@@ -8,6 +8,7 @@ const path = "/v1/voice-live/sessions";
 const validId = (id: unknown): id is string =>
   typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9-]{0,99}$/.test(id);
 export interface LiveSource {
+  /** Resolve only after interaction_ready. Refusal or a timed out handshake returns null. */
   open(owner: string): Promise<WebSocket | null>;
 }
 

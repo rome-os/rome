@@ -341,6 +341,7 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
         return;
       }
       if (socket && socket.readyState === WebSocket.OPEN) {
+        follow(to);
         live = liveCall(socket, {
           reply,
           audio: (data) => {

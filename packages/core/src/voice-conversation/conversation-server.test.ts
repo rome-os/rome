@@ -1033,6 +1033,8 @@ describe("personal live calls", () => {
     emit("agent_output_heard", { output_index: 0, text: "check" });
     emit("user_input", { text: "Thanks" });
     await until(() => messages.some((m) => m.type === "clear"));
+    speak(9, "ok", 480);
+    await until(() => h.notes.includes("assistant:ok"));
     h.finish();
     h.deliver("other", "another-chat");
     h.deliver("first");
@@ -1042,20 +1044,25 @@ describe("personal live calls", () => {
     expect(events()[0]?.content).toContain("first");
     emit("event_recorded", { source: "system", content: events().at(-1)?.content });
     speak(1, "first", 48000);
-    await until(() => audio.length === 2);
+    speak(8, "discarded", 48000);
+    await until(() => audio.length === 4);
     emit("agent_output_cancel", { output_index: 1 });
     emit("agent_output_heard", { output_index: 1, text: "" });
     await until(() => events().length === 2);
-    expect(events()[1]?.content).toContain("first");
+    expect(events()[1]?.content).toContain("Reminder for Concierge result #1");
+    expect(incoming).toContainEqual({ type: "position", output_index: 8, done: true, played_s: 0 });
     emit("event_recorded", { source: "system", content: events().at(-1)?.content });
     speak(2, "first", 480);
     await until(() => events().length === 3);
     expect(events()[2]?.content).toContain("second");
     emit("event_recorded", { source: "system", content: events().at(-1)?.content });
+    emit("user_hearing", { nonfinal: "Hi" });
     emit("user_input", { text: "Hi" });
+    await new Promise((r) => setTimeout(r, 1100));
+    expect(events()).toHaveLength(3);
     speak(3, "hello", 480);
     await until(() => events().length === 4);
-    expect(events()[3]?.content).toContain("second");
+    expect(events()[3]?.content).toContain("Reminder for Concierge result #2");
     emit("event_recorded", { source: "system", content: events().at(-1)?.content });
     speak(4, "second", 480);
     await until(() => h.notes.includes("assistant:second"));
@@ -1063,6 +1070,7 @@ describe("personal live calls", () => {
       "user:查日程",
       "assistant:check",
       "user:Thanks",
+      "assistant:ok",
       "assistant:first",
       "user:Hi",
       "assistant:hello",
@@ -1070,8 +1078,9 @@ describe("personal live calls", () => {
     ]);
     expect(events()).toHaveLength(4);
     expect(h.mouth.said).toEqual([]);
-    client.send(JSON.stringify({ type: "stop" }));
+    socket.emit("error", new Error("transport"));
     await closed;
+    expect(messages).toContainEqual({ type: "error", reason: "listening-failed" });
     expect(h.subscribers.size).toBe(0);
     // The same guardian calls again on the same instance after switching back.
     const next = await connect(h.deps, actor);
@@ -1084,5 +1093,5 @@ describe("personal live calls", () => {
     expect(h.mouth.choices).toHaveLength(1);
     next.client.close();
     await next.closed;
-  }, 10000);
+  }, 16000);
 });
