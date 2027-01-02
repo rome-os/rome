@@ -155,3 +155,9 @@ export const voiceConversationServerMessageSchema = z.discriminatedUnion("type",
   z.object({ type: z.literal("error"), reason: voiceConversationStopReasonSchema }),
 ]);
 export type VoiceConversationServerMessage = z.infer<typeof voiceConversationServerMessageSchema>;
+
+/** One person's call mode, read when the next conversation starts. */
+export const voiceConversationModeSchema = z
+  .object({ mode: z.enum(["classic", "omnio"]) })
+  .strict();
+export type VoiceConversationMode = z.infer<typeof voiceConversationModeSchema>;

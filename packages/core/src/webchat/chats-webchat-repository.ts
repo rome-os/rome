@@ -729,11 +729,21 @@ export class ChatsWebChatRepository extends WebChatRepository {
     role: string,
     content: string,
     turnId: string | null = null,
+    actor?: SessionActor,
   ) {
     assertWidgetAloneInContent(content);
     const standing = role === "user" || role === "assistant" ? this.standingOf(sessionId) : null;
-    if (!standing) return super.addMessage(id, sessionId, role, content, turnId);
-    this.say(standing, id, role as "user" | "assistant", partsOf(content), turnId);
+    if (!standing) return super.addMessage(id, sessionId, role, content, turnId, actor);
+    this.say(
+      standing,
+      id,
+      role as "user" | "assistant",
+      partsOf(content),
+      turnId,
+      undefined,
+      undefined,
+      actor,
+    );
   }
 
   protected override async insertBackendMessage(
@@ -1347,13 +1357,14 @@ export class ChatsWebChatRepository extends WebChatRepository {
     turnId: string | null,
     replyTo?: string,
     at: Date = new Date(),
+    actor?: SessionActor,
   ): { at: Date; thread: string | null } {
     return this.db.transaction(() => {
       const recorded = this.lines.record({
         direction: "toRome",
         key,
         place: standing.place,
-        saidBy: role === "user" ? dashboardSender(undefined) : agentSender(standing),
+        saidBy: role === "user" ? dashboardSender(actor) : agentSender(standing),
         body: { text: partsText(parts) },
         parts,
         ...(replyTo === undefined ? {} : { replyTo }),

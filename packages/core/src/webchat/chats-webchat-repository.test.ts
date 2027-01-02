@@ -34,6 +34,13 @@ describe("ChatsWebChatRepository", () => {
   const ownRows = (id: string) =>
     testDb.db.select().from(romeAgentMessages).where(eq(romeAgentMessages.sessionId, id)).all();
 
+  it("attributes unqueued spoken lines to the member on the call", async () => {
+    await repo.createSession("live", "Live");
+    const actor = { kind: "visitor" as const, accountId: "one", email: "member@example.org" };
+    await repo.addMessage("spoken", "live", "user", text("Hello"), null, actor);
+    expect((await repo.getUserMessageActors("live")).get("spoken")).toEqual(actor);
+  });
+
   it.each([
     ["the guardian", undefined, undefined, true],
     ["the Concierge, for the guardian", "guardian", "core:concierge", true],

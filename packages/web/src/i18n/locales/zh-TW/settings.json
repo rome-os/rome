@@ -1202,6 +1202,11 @@
       }
     },
     "voiceConversation": {
+      "mode": "通話模式",
+      "classic": "舊版",
+      "modeHint": "僅適用於你，從下一通開始。Omnio 使用固定聲音，會接收通話音訊和聊天回覆。",
+      "modeUnavailable": "取得通話權限後即可切換。",
+      "modeError": "無法儲存通話模式，請重試。",
       "title": "語音對話",
       "loadFailed": "語音對話設定載入失敗",
       "sampleFailed": "這個聲音沒能播放，請再試一次。",
@@ -1230,7 +1235,7 @@
     "title": "語音",
     "terms": {
       "title": "語音詞表",
-      "description": "開啟後，語音輸入和語音對話會把你的專有詞表發給語音識別服務，識別更準。",
+      "description": "開啟後，語音輸入和舊版通話會把你的專有詞表發給語音識別服務，識別更準。",
       "toggleLabel": "使用語音詞表",
       "edit": "編輯",
       "editLabel": "編輯語音詞表",

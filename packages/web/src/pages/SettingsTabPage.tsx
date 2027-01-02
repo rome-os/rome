@@ -4,7 +4,7 @@ import { TeamSection } from "@/components/team-section";
 import { SettingsGroup, SettingsGroupFooter } from "@/components/settings-group";
 import { Measure, Section } from "@rome-os/ui/page";
 import { useState, useEffect, useId, useRef, type ReactNode } from "react";
-import { VoiceConversationRows } from "@/components/voice-conversation-rows";
+import { VoiceModeRows } from "@/components/voice-conversation-rows";
 import { VoiceInputRow } from "@/components/voice-input-row";
 import { VoiceTermsRow } from "@/components/voice-terms-row";
 import { ComputerUseRow } from "@/components/computer-use-section";
@@ -1357,7 +1357,7 @@ function CopyValueButton({ value }: { value: string }) {
 
 /**
  * The microphone, how Rome speaks in a voice conversation, and the terms list
- * both send. Absent on an instance without voice input.
+ * both send. Without voice access only the disabled mode selector remains.
  */
 function VoiceSection() {
   const { t } = useTranslation("settings");
@@ -1373,19 +1373,20 @@ function VoiceSection() {
   // Until the first check ends, retries included. A failed one shows the group,
   // whose first row says so, and stays while it is asked again.
   const checking = awaitsFirstRead(info);
-  if (checking ? remembered === 0 : !info.isError && info.data?.available === false) return null;
+  const showInput = checking ? remembered > 0 : info.isError || Boolean(info.data?.available);
 
   return (
     <SettingsGroup title={t("voice.title")}>
       <FormRows>
-        <VoiceInputRow
-          info={info.data}
-          failed={!checking && (!info.data || info.isError)}
-          checking={checking}
-        />
-        {/* The group can still turn out not to be offered, so nothing in it acts before that. */}
-        <VoiceConversationRows ready={!checking} />
-        <VoiceTermsRow ready={!checking} />
+        {showInput && (
+          <VoiceInputRow
+            info={info.data}
+            failed={!checking && (!info.data || info.isError)}
+            checking={checking}
+          />
+        )}
+        <VoiceModeRows ready={!checking && Boolean(info.data?.available)} />
+        {showInput && <VoiceTermsRow ready={!checking} />}
       </FormRows>
     </SettingsGroup>
   );

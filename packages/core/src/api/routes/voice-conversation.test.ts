@@ -15,6 +15,8 @@ const memorySettings = () => {
     stored,
     repo: {
       get: async (key: string) => stored.get(key) ?? null,
+      update: (key: string, fn: (stored: unknown) => unknown) =>
+        stored.set(key, fn(stored.get(key))),
       set: async (key: string, value: unknown) => void stored.set(key, value),
     } as unknown as SettingsRepository,
   };
@@ -81,6 +83,38 @@ describe("voice conversation settings", () => {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+  });
+
+  it("keeps separate modes for each person, without a client-selected owner", async () => {
+    const { call } = routes();
+    const first: SessionActor = { kind: "visitor", accountId: "one", email: "one@example.org" };
+    const second: SessionActor = { kind: "visitor", accountId: "two", email: "two@example.org" };
+    const path = "/voice-conversation/mode";
+    const read = async (actor: SessionActor) => (await call(actor, path)).json();
+    expect(await read(guardian)).toEqual({ mode: "classic" });
+    expect((await call(first, path, put({ mode: "omnio", owner: "guardian" }))).status).toBe(400);
+    expect((await call({ kind: "anonymous" }, path, put({ mode: "omnio" }))).status).toBe(403);
+    const local = { ...guardian, via: "loopback" as const };
+    expect((await call(local, path, put({ mode: "omnio" }))).status).toBe(403);
+    await Promise.all([
+      call(first, path, put({ mode: "omnio" })),
+      call(guardian, path, put({ mode: "omnio" })),
+    ]);
+    expect(await read(first)).toEqual({ mode: "omnio" });
+    expect(await read(guardian)).toEqual({ mode: "omnio" });
+    expect(await read(second)).toEqual({ mode: "classic" });
+    await call(guardian, path, put({ mode: "classic" }));
+    expect(await read(guardian)).toEqual({ mode: "classic" });
+    expect(await read(first)).toEqual({ mode: "omnio" });
+  });
+  it("does not grant access by selecting Omnio", async () => {
+    const { call } = routes({ available: false });
+    expect((await call(guardian, "/voice-conversation/mode", put({ mode: "omnio" }))).status).toBe(
+      403,
+    );
+    expect(
+      (await call(guardian, "/voice-conversation/mode", put({ mode: "classic" }))).status,
+    ).toBe(200);
   });
 
   it("answers the defaults, then keeps a picked voice and speed", async () => {

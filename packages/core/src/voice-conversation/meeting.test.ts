@@ -1,6 +1,7 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import {
   beginMeeting,
+  resumeLive,
   endMeeting,
   MEETING_END_PROMPT,
   MEETING_START_PROMPT,
@@ -153,4 +154,14 @@ it("keeps the remaining live transcript for the ending turn without starting ano
   t.meeting.leave("lost");
   t.call({ liveContext: () => "second" }).leave("ended");
   expect(t.turns.map((turn) => turn.prompt)).toEqual([MEETING_END_PROMPT + "firstsecond"]);
+});
+
+it("remembers the effective line through a drop, including a Classic fallback", () => {
+  const t = setup({ liveContext: () => "" });
+  t.meeting.leave("lost");
+  expect(resumeLive(t.running, "chat")).toBe(true);
+  t.call({ elapsedMs: 100 }).leave("lost");
+  expect(resumeLive(t.running, "chat")).toBe(false);
+  t.call({ elapsedMs: 200 }).leave("ended");
+  expect(resumeLive(t.running, "chat")).toBeUndefined();
 });

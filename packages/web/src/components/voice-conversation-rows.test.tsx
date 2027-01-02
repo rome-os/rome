@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import i18n from "@/i18n";
-import { VoiceConversationRows } from "./voice-conversation-rows";
+import { VoiceConversationRows, VoiceModeRows } from "./voice-conversation-rows";
 
 // The player a voice conversation plays its reply on: the test hears what reaches it.
 const player = rs.hoisted(() => ({
@@ -52,6 +52,7 @@ afterEach(() => {
 function serve(
   available = true,
   answer: {
+    modes?: boolean;
     preview?: () => Promise<Response>;
     /** Fails every read of the settings. */
     unreadable?: boolean;
@@ -72,6 +73,7 @@ function serve(
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ method, path, body });
     if (path === "/api/voice-conversation") return Response.json({ available });
+    if (path === "/api/voice-conversation/mode") return Response.json(body ?? { mode: "classic" });
     if (path === "/api/voice-conversation/settings") {
       if (answer.unreadable) return Response.json({ error: "down" }, { status: 503 });
       if (method === "PUT") {
@@ -93,7 +95,7 @@ function serve(
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
-      <VoiceConversationRows />
+      {answer.modes ? <VoiceModeRows ready /> : <VoiceConversationRows />}
     </QueryClientProvider>,
   );
   return { calls, view, client };
@@ -370,4 +372,27 @@ describe("a save in Settings, read meanwhile", () => {
     }
     expect(voice().textContent).toBe("Grace");
   });
+});
+
+it("switches only the caller's mode and brings the classic controls back", async () => {
+  const { calls } = serve(true, { modes: true });
+  const user = userEvent.setup();
+  const field = await screen.findByRole("combobox", { name: "Call mode" });
+  await waitFor(() => expect((field as HTMLButtonElement).disabled).toBe(false));
+  expect(field.textContent).toBe("Classic");
+  for (const [option, mode] of [
+    ["Omnio", "omnio"],
+    ["Classic", "classic"],
+  ] as const) {
+    await user.click(field);
+    await user.click(screen.getByRole("option", { name: option }));
+    await waitFor(() => expect(field.textContent).toBe(option));
+    expect(calls).toContainEqual({
+      method: "PUT",
+      path: "/api/voice-conversation/mode",
+      body: { mode },
+    });
+    expect(Boolean(screen.queryByText("Conversation voice"))).toBe(mode === "classic");
+  }
+  expect(calls.filter((c) => c.method === "PUT")).toHaveLength(2);
 });

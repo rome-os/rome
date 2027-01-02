@@ -14,6 +14,7 @@ import { IDLE_FAREWELL, MUTED_HANG_UP_MS, TIME_LEFT, TIME_LEFT_WARNING_MS } from
 import type { AddedMessage } from "./delivered-reply.js";
 import {
   beginMeeting,
+  resumeLive,
   endMeeting,
   MEETING_END_PROMPT,
   MEETING_START_PROMPT,
@@ -936,6 +937,7 @@ describe("personal live calls", () => {
       },
       live: {
         source: { open },
+        ownerOfChat: async () => "guardian",
         store: async (_chat, role, _id, text) => {
           notes.push(role + ":" + text);
         },
@@ -958,15 +960,35 @@ describe("personal live calls", () => {
     return { deps, mouth, ear, notes, prompts, finish, deliver, subscribers };
   }
   const start = JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16000 });
+  it("keeps Classic on a native reconnect and reads the preference on the next call", async () => {
+    const open = rs.fn(async () => null);
+    const { deps } = setup(open);
+    const running: RunningMeetings = new Map();
+    deps.live!.resume = (id, who) => resumeLive(running, id, who);
+    deps.meet = (id, who, line) =>
+      beginMeeting({ running, runTurn: async () => true }, id, who, line);
+    for (const drop of [true, false, false]) {
+      const c = await connect(deps, actor);
+      c.client.send(start);
+      await until(() => c.messages.some((m) => m.type === "ready"));
+      if (drop) c.client.terminate();
+      else c.client.send(JSON.stringify({ type: "stop" }));
+      await c.closed;
+    }
+    expect(open.mock.calls).toEqual([["guardian"], ["guardian", false], ["guardian"]]);
+  });
   it("checks the caller’s own preference and falls back for either role on failure", async () => {
     const open = rs.fn(async () => {
       throw new Error("unavailable");
     });
-    for (const caller of [
-      { kind: "visitor" as const, accountId: "member", email: "member@example.org" },
-      actor,
-    ]) {
+    const member = { kind: "visitor" as const, accountId: "member", email: "member@example.org" };
+    for (const [caller, owner] of [
+      [member, "guardian"],
+      [member, "visitor:member"],
+      [actor, "guardian"],
+    ] as const) {
       const { deps, ear } = setup(open);
+      deps.live!.ownerOfChat = async () => owner;
       const { client, messages, closed } = await connect(deps, caller);
       client.send(start);
       await until(() => messages.some((m) => m.type === "ready"));

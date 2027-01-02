@@ -1202,6 +1202,11 @@
       }
     },
     "voiceConversation": {
+      "mode": "Call mode",
+      "classic": "Classic",
+      "modeHint": "Applies to your next call. Omnio uses a fixed voice and receives audio and chat replies.",
+      "modeUnavailable": "Voice access is required to change call mode.",
+      "modeError": "Could not save your call mode. Try again.",
       "title": "Voice conversation",
       "loadFailed": "Failed to load voice conversation settings",
       "sampleFailed": "This voice couldn't play. Try again.",
@@ -1230,7 +1235,7 @@
     "title": "Voice",
     "terms": {
       "title": "Voice terms",
-      "description": "When on, voice input and voice conversations send your terms list to the speech recognition service, so names and jargon are recognized more accurately.",
+      "description": "When on, voice input and Classic calls send your terms list to the speech recognition service, so names and jargon are recognized more accurately.",
       "toggleLabel": "Use voice terms",
       "edit": "Edit",
       "editLabel": "Edit voice terms",

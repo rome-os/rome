@@ -565,7 +565,11 @@ export interface ConciergeDeps {
  * A backend turn as Rome asks for it: `taskIds`, the tasks whose news it
  * carries, as a task event's batch names them.
  */
-export type TurnParams = BackendTurnParams & { taskIds?: readonly string[] };
+export type TurnParams = BackendTurnParams & {
+  taskIds?: readonly string[];
+  /** A voice turn stays in its chat through both the initial and backend lookups. */
+  onlyHere?: true;
+};
 export type ResolvedTurn = TurnParams & {
   reportedTask?: string;
   /** Where its input came from, when a check the Concierge set came due: its replies are labelled with it. */
@@ -2337,6 +2341,13 @@ export class ConciergeService {
     return stored?.id ?? null;
   }
 
+  /** The queue can outlive the topic a voice turn was sent to. */
+  async beforeBackendTurn(params: TurnParams): Promise<void> {
+    await this.followDefault(params.threadId);
+    if (params.onlyHere && !(await this.conciergeChat(params.threadId)))
+      throw new Error("The original Concierge chat is no longer available");
+  }
+
   /**
    * Where a Concierge turn runs, decided when it is sent: the chat it names
    * while that is a live Concierge chat, else the main chat. A chat that never
@@ -2367,12 +2378,16 @@ export class ConciergeService {
       throw new Error(`No Concierge chat ${params.threadId}, and no owner to send its turn to`);
     }
     // Before the main chat exists, the turn stays where it was sent.
-    const chatId = (await this.deliveryChat(params.threadId, owner)) ?? params.threadId;
+    const chatId = params.onlyHere
+      ? params.threadId
+      : ((await this.deliveryChat(params.threadId, owner)) ?? params.threadId);
     // A turn is bound to its chat, not to the runtime session that asked for
     // it: a wake-up of `defer` set in a session since renewed wakes the chat's
     // current one, and its note carries what it needs.
     const sessionId = (await this.runtimeOf(chatId)) || params.sessionId;
     const chat = await this.conciergeChat(chatId);
+    if (params.onlyHere && !chat)
+      throw new Error("The original Concierge chat is no longer available");
     const opens = !!chat && !params.prompt.startsWith("<concierge_chat ");
     const opening = [
       opens ? await this.turnHeader(chat) : "",
@@ -2477,7 +2492,7 @@ export class ConciergeService {
     options: SystemTurnOptions,
   ): Promise<boolean> {
     if (!(await this.conciergeChat(chatId))) return false;
-    return this.runSystemTurn(chatId, prompt, options);
+    return (await this.systemTurnOutcome(chatId, prompt, options, "onlyHere")) === "completed";
   }
 
   /** {@link runSystemTurn}, telling a turn cut short by a Stop or a newer message from one that failed. */
@@ -2485,6 +2500,7 @@ export class ConciergeService {
     chatId: string,
     prompt: string,
     options: SystemTurnOptions = {},
+    destination: "onlyHere" | "allowMain" = "allowMain",
   ): Promise<"completed" | "stopped" | "interrupted" | "failed"> {
     const onConnection = await this.connectionChat(chatId);
     if (onConnection) return this.connectionTurnOutcome(onConnection, prompt, options);
@@ -2494,6 +2510,7 @@ export class ConciergeService {
       channel: "webchat",
       threadId: chatId,
       prompt,
+      ...(destination === "onlyHere" ? { onlyHere: true } : {}),
       ...(options.taskIds ? { taskIds: options.taskIds } : {}),
     });
     if (!params.sessionId) return "failed";

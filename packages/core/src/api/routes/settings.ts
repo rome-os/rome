@@ -28,6 +28,8 @@ import {
   FOLLOW_SETTINGS_KEY,
 } from "../../concierge/follow-settings.js";
 import { SPEECH_SESSIONS_SETTING_KEY } from "../../voice-output/rome-cloud-speech-credentials.js";
+import { CALL_MODES } from "../../voice-conversation/live/mode.js";
+import { CLEANUP_SETTING } from "../../voice-conversation/live/source.js";
 import { VOICE_SPEAKING_SETTING_KEY } from "../../voice-output/speaking-settings.js";
 import { OLD_MAIL_WATCH_KEYS } from "../../db/repositories/old-mail-watches.js";
 import {
@@ -56,9 +58,8 @@ const DEDICATED_ROUTE_KEYS: Record<string, string> = {
 // another's here.
 const CONCIERGE_PRIVATE_KEYS = [CONCIERGE_FOLLOWING_SETTING_KEY, FOLLOW_SETTINGS_KEY];
 
-// The speech sessions Rome holds, each with a provider credential. Only the
-// speaking module reads or writes them.
-const VOICE_PRIVATE_KEYS = [SPEECH_SESSIONS_SETTING_KEY];
+// Only the caller's own choice is visible through the call mode route.
+const VOICE_PRIVATE_KEYS = [SPEECH_SESSIONS_SETTING_KEY, CLEANUP_SETTING, CALL_MODES];
 
 // The old watch list can still contain signing secrets if migration could
 // only recover some entries. Keep this key private after moving to watch_state.

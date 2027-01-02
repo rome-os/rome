@@ -25,6 +25,7 @@ import { voiceCallLine } from "../voice-conversation/call-line.js";
 import { attachVoiceConversationServer } from "../voice-conversation/conversation-server.js";
 import {
   beginMeeting,
+  resumeLive,
   endMeeting,
   type MeetingLine,
   type RunningMeetings,
@@ -40,7 +41,9 @@ import {
   currentChatOwner,
   type SessionActor,
   sessionActorMiddleware,
+  sessionOwnerKey,
 } from "../access/session-actor.js";
+import { privateOwnerOf } from "../webchat/privacy.js";
 import { needsNoEntry } from "./ways-in.js";
 import { admitVisitorAt } from "./routes/visitor-chat.js";
 import { healthRoutes } from "./routes/health.js";
@@ -474,6 +477,41 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
             dashboardAccess: deps.dashboardAccessState,
             listening: deps.voiceInput ?? NO_VOICE_INPUT,
             speaker: deps.speaker,
+            ...(deps.liveVoice && concierge
+              ? {
+                  live: {
+                    source: deps.liveVoice,
+                    ownerOfChat: (id) => concierge.ownerOfLiveChat(id),
+                    resume: (id, actor) => resumeLive(meetings, id, actor),
+                    handoff: async (id, prompt, actor) => {
+                      const owner = privateOwnerOf(await deps.webchatRepo.getSession(id));
+                      return concierge.runTurnInChat(id, prompt, {
+                        actor,
+                        inputLabel: "Voice request",
+                        ...(owner && owner === sessionOwnerKey(actor)
+                          ? { pushLevel: "active" as const }
+                          : {}),
+                      });
+                    },
+                    store: async (chatId, role, id, text, actor) => {
+                      if (role === "user") await deps.voidAccountCodesIn(text);
+                      if (!(await webchatRuntime.canSendSpoken(chatId)))
+                        throw new Error("Chat is read-only");
+                      const parts = [{ type: "text" as const, content: text }];
+                      if (role === "user")
+                        await deps.webchatRepo.addMessage(
+                          id,
+                          chatId,
+                          role,
+                          JSON.stringify(parts),
+                          null,
+                          actor,
+                        );
+                      else await deps.webchatRepo.addSentMessage(id, chatId, parts, null);
+                    },
+                  },
+                }
+              : {}),
             speaking: () => readSpeakingPick(deps.settingsRepo),
             ...(deps.speakingChanges ? { speakingChanges: deps.speakingChanges } : {}),
             canTalkIn: (chatId) => webchatRuntime.canSendSpoken(chatId),

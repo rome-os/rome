@@ -13,6 +13,8 @@ import { Spinner } from "@rome-os/ui/spinner";
 import {
   VOICE_CONVERSATION_SPEEDS,
   VOICE_CONVERSATION_VOICES,
+  type VoiceConversationMode,
+  voiceConversationModeSchema,
   type VoiceConversationSettings,
   type VoiceConversationVoice,
   voiceConversationSettingsSchema,
@@ -36,6 +38,69 @@ import { awaitsFirstRead } from "@/lib/first-read";
 const SETTINGS_URL = "/api/voice-conversation/settings";
 const WAV_HEADER_BYTES = 44;
 const settingsKey = ["voice-conversation", "settings"];
+
+const modeKey = ["voice-conversation", "mode"];
+const modeUrl = "/api/voice-conversation/mode";
+
+export function VoiceModeRows({ ready }: { ready: boolean }) {
+  const id = useId();
+  const { t } = useTranslation("settings");
+  const client = useQueryClient();
+  const info = useVoiceConversationInfo();
+  const available = ready && Boolean(info.data?.available);
+  const fallback = t("system.voiceConversation.loadFailed");
+  const query = useQuery({
+    queryKey: modeKey,
+    refetchOnMount: "always",
+    queryFn: async ({ signal }) =>
+      voiceConversationModeSchema.parse(await fetchJson<unknown>(modeUrl, { signal, fallback })),
+  });
+  const save = useMutation({
+    mutationFn: async (next: VoiceConversationMode) =>
+      voiceConversationModeSchema.parse(
+        await fetchJson<unknown>(modeUrl, {
+          method: "PUT",
+          json: next,
+          fallback: t("system.voiceConversation.modeError"),
+        }),
+      ),
+    onMutate: () => client.cancelQueries({ queryKey: modeKey }),
+    onSuccess: (value) => patchQueries<VoiceConversationMode>(client, modeKey, () => value),
+  });
+  const selected = save.isPending ? save.variables.mode : query.data?.mode;
+  const error = save.error ?? query.error;
+  return (
+    <>
+      <FormRow>
+        <FormRowHeading>
+          <FormRowLabel htmlFor={id}>{t("system.voiceConversation.mode")}</FormRowLabel>
+          <FormRowDescription aria-live="polite" role={error ? "alert" : undefined}>
+            {error?.message ??
+              (available
+                ? t("system.voiceConversation.modeHint")
+                : t("system.voiceConversation.modeUnavailable"))}
+          </FormRowDescription>
+        </FormRowHeading>
+        <FormRowControl>
+          <Select
+            value={selected ?? ""}
+            disabled={!available || !query.data || save.isPending}
+            onValueChange={(mode) => save.mutate(voiceConversationModeSchema.parse({ mode }))}
+          >
+            <SelectTrigger id={id} aria-label={t("system.voiceConversation.mode")}>
+              <SelectValue placeholder={t("system.voiceConversation.classic")} />
+            </SelectTrigger>
+            <SelectContent position="popper" align="end">
+              <SelectItem value="classic">{t("system.voiceConversation.classic")}</SelectItem>
+              <SelectItem value="omnio">Omnio</SelectItem>
+            </SelectContent>
+          </Select>
+        </FormRowControl>
+      </FormRow>
+      {ready && selected !== "omnio" && <VoiceConversationRows />}
+    </>
+  );
+}
 
 /**
  * How Rome speaks in a voice conversation: its voice, which plays a sample as
