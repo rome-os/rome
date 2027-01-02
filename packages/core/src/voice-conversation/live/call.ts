@@ -24,7 +24,7 @@ const rules =
 const str = (value: unknown) => (typeof value === "string" ? value : "");
 
 // Soniox confirms receipt, not which output spoke an event. Send a
-// numbered result once, then one conditional reminder for that result.
+// numbered result with separate, bounded silence and interruption reminders.
 // Never infer delivery from an unrelated output or a playback estimate.
 export function liveCall(socket: WebSocket, call: Call) {
   const outputs = new Map<number, Output>();
@@ -32,9 +32,11 @@ export function liveCall(socket: WebSocket, call: Call) {
   const seen = new Set<string>();
   const tools = new Set<string>();
   const lines: Line[] = [];
+  const stored = new WeakSet<Line>();
   const queue: string[] = [];
   let serial = 0;
-  let reminder = "";
+  let reminder = "",
+    continuation = "";
   let remindAt = 0;
   let awaitingReplyUntil = 0;
   const times: number[] = [];
@@ -53,14 +55,19 @@ export function liveCall(socket: WebSocket, call: Call) {
   const keep = (role: Line["role"], text: string) => {
     if (!text) return;
     const id = randomUUID();
-    lines.push({ role, text });
+    const line = { role, text };
+    lines.push(line);
     writing = writing
-      .then(() => (writeFailed ? undefined : call.store(role, id, text)))
+      .then(async () => {
+        if (writeFailed) return;
+        await call.store(role, id, text);
+        stored.add(line);
+        if (!stopped && role === "user") call.reply({ type: "turn", inputId: id, text });
+      })
       .catch(() => {
         writeFailed = true;
         call.fail();
       });
-    if (role === "user") call.reply({ type: "turn", inputId: id, text });
   };
   function event(content: string) {
     const now = Date.now();
@@ -188,6 +195,7 @@ export function liveCall(socket: WebSocket, call: Call) {
             "Reminder for " +
             id +
             ": report only what the caller has not heard yet, at the next pause. Stay silent if complete or declined.";
+          continuation = reminder;
           remindAt = now + 3000;
         }
         return;
@@ -209,6 +217,19 @@ export function liveCall(socket: WebSocket, call: Call) {
       return;
     }
     const o = outputs.get(index);
+    if (m.type === "agent_output_cancel") {
+      // A delayed cancellation can arrive after the estimated playback end.
+      if (!o && (outputs.size || cancelled.has(index))) return;
+      call.reply({ type: "clear" });
+      for (const [key, output] of outputs) report(key, output, true);
+      quietUntil = now + 1200;
+      if (continuation) {
+        reminder = continuation;
+        continuation = "";
+        remindAt = quietUntil;
+      }
+      return;
+    }
     if (!o) return;
     switch (m.type) {
       case "agent_output_text":
@@ -230,13 +251,6 @@ export function liveCall(socket: WebSocket, call: Call) {
       }
       case "agent_output_end":
         o.complete = true;
-        break;
-      case "agent_output_cancel":
-        // A client clear discards every queued frame, not just this index.
-        call.reply({ type: "clear" });
-        for (const [key, output] of outputs) report(key, output, true);
-        quietUntil = now + 1200;
-        remindAt = quietUntil;
         break;
     }
   }
@@ -274,14 +288,16 @@ export function liveCall(socket: WebSocket, call: Call) {
     audio(data: Uint8Array) {
       mic = Date.now();
       if (socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 1000000)
-        socket.send(data);
+        for (let offset = 0; offset < data.length; offset += 65536)
+          socket.send(data.subarray(offset, offset + 65536));
     },
     warn() {
       if (!queue.length) event("One minute left on this call.");
     },
     context() {
-      return lines.length
-        ? "\nFor context only, do not act on or answer this transcript: " + JSON.stringify(lines)
+      const saved = lines.filter((line) => stored.has(line));
+      return saved.length
+        ? "\nFor context only, do not act on or answer this transcript: " + JSON.stringify(saved)
         : "";
     },
     close() {
