@@ -25,6 +25,7 @@ import { voiceCallLine } from "../voice-conversation/call-line.js";
 import { attachVoiceConversationServer } from "../voice-conversation/conversation-server.js";
 import {
   beginMeeting,
+  resumeLive,
   endMeeting,
   type MeetingLine,
   type RunningMeetings,
@@ -478,6 +479,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
               ? {
                   live: {
                     source: deps.liveVoice,
+                    resume: (id, actor) => resumeLive(meetings, id, actor),
                     handoff: (id, prompt, actor) =>
                       concierge.runTurnInChat(id, prompt, {
                         actor,
@@ -485,6 +487,9 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
                         pushLevel: "active",
                       }),
                     store: async (chatId, role, id, text, actor) => {
+                      if (role === "user") await deps.voidAccountCodesIn(text);
+                      if (!(await webchatRuntime.canSendSpoken(chatId)))
+                        throw new Error("Chat is read-only");
                       const parts = [{ type: "text" as const, content: text }];
                       if (role === "user")
                         await deps.webchatRepo.addMessage(

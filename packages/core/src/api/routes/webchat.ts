@@ -6502,6 +6502,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const spokenRefusal = async (chatId: string): Promise<string | null> => {
     const chat = await deps.webchatRepo.getSession(chatId);
     if (!chat) return "Session not found";
+    if (chat.archivedAt) return "This chat is archived and read-only";
     return isConciergeChat(chat) ? null : "A voice conversation is only for a Concierge chat";
   };
 

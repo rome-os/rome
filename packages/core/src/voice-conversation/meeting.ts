@@ -24,10 +24,16 @@ export const MEETING_END_PROMPT =
 export const MEETING_RESUME_MS = 45_000;
 
 /** The meetings now, by chat and person, for a client that calls again. */
-export type RunningMeetings = Map<string, { join(line: MeetingLine): Meeting }>;
+export type RunningMeetings = Map<string, { live: boolean; join(line: MeetingLine): Meeting }>;
 
 const keyOf = (chatId: string, actor?: SessionActor) =>
   JSON.stringify([chatId, sessionOwnerKey(actor)]);
+
+/** Resume the last connected line, including a fallback to Classic.
+ * Native callers can rejoin without sending an elapsed time. */
+export function resumeLive(running: RunningMeetings, chatId: string, actor?: SessionActor) {
+  return running.get(keyOf(chatId, actor))?.live;
+}
 
 /** What a meeting's own turns need of a system turn. */
 export interface MeetingTurnOptions {
@@ -133,6 +139,8 @@ export function beginMeeting(
     });
   };
   const join = (mine: MeetingLine): Meeting => {
+    const entry = running.get(key);
+    if (entry) entry.live = Boolean(mine.liveContext);
     if (mine.liveContext) contexts.push(mine.liveContext);
     clearTimeout(waiting);
     const before = current;
@@ -165,7 +173,7 @@ export function beginMeeting(
       },
     };
   };
-  running.set(key, { join });
+  running.set(key, { join, live: false });
   return join(line);
 }
 

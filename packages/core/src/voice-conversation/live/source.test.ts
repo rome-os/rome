@@ -32,6 +32,8 @@ it("retries deletion without trusting a foreign socket", async () => {
   expect(await source.open("guardian")).toBeNull();
   setOmnio(settings, "visitor:one", true);
   expect(await source.open("guardian")).toBeNull();
+  // The caller picked Omnio after a Classic line connected.
+  expect(await source.open("visitor:one", false)).toBeNull();
   expect(fetcher).not.toHaveBeenCalled();
   stored.set(CLEANUP_SETTING, ["old", "../invalid"]);
   expect(await source.open("visitor:one")).toBeNull();
@@ -43,4 +45,11 @@ it("retries deletion without trusting a foreign socket", async () => {
     "https://cloud.example/v1/voice-live/sessions/old",
     "https://cloud.example/v1/voice-live/sessions/new",
   ]);
+
+  fetcher.mockClear();
+  stored.set(CLEANUP_SETTING, ["a", "b", "c", "d", "e", "old"]);
+  await source.open("guardian");
+  await source.open("guardian");
+  await rs.waitFor(() => expect(stored.get(CLEANUP_SETTING)).not.toContain("old"));
+  expect(fetcher.mock.calls.every((c) => c[1]?.method === "DELETE")).toBe(true);
 });

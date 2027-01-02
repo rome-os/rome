@@ -53,6 +53,7 @@ const AUDIO_SLACK_MS = 5_000;
 export interface VoiceConversationDeps {
   live?: {
     source: LiveSource;
+    resume?: (chatId: string, actor: SessionActor) => boolean | undefined;
     handoff(chatId: string, prompt: string, actor: SessionActor): Promise<boolean>;
     store(
       chatId: string,
@@ -334,7 +335,12 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       }) ?? null;
     const pilot = deps.live;
     if (openingLive && pilot && actor && owner) {
-      const socket = await pilot.source.open(owner).catch(() => null);
+      // An explicit resume with no meeting record stays on Classic.
+      const resume = pilot.resume?.(to, actor) ?? (elapsedMs === undefined ? undefined : false);
+      const socket = await (resume === undefined
+        ? pilot.source.open(owner)
+        : pilot.source.open(owner, resume)
+      ).catch(() => null);
       openingLive = false;
       if (closed) {
         socket?.close();

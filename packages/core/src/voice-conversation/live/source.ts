@@ -9,7 +9,7 @@ const validId = (id: unknown): id is string =>
   typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9-]{0,99}$/.test(id);
 export interface LiveSource {
   /** Resolve only after interaction_ready. Refusal or a timed out handshake returns null. */
-  open(owner: string): Promise<WebSocket | null>;
+  open(owner: string, resume?: boolean): Promise<WebSocket | null>;
 }
 
 export function liveSource(
@@ -38,10 +38,20 @@ export function liveSource(
     }
   }
   return {
-    async open(owner: string) {
+    async open(owner: string, resume?: boolean) {
       const pending = ids(await settings.get(CLEANUP_SETTING));
-      for (const id of pending.filter((id) => !active.has(id)).slice(0, 5)) void remove(id);
-      if (!(await usesOmnio(settings, owner))) return null;
+      const batch = pending.filter((id) => !active.has(id)).slice(0, 5);
+      if (pending.length > 5 && batch.length) {
+        settings.update(CLEANUP_SETTING, (stored) => {
+          const current = ids(stored);
+          return [
+            ...current.filter((id) => !batch.includes(id)),
+            ...current.filter((id) => batch.includes(id)),
+          ];
+        });
+      }
+      for (const id of batch) void remove(id);
+      if (!(resume ?? (await usesOmnio(settings, owner)))) return null;
       const response = await request("POST");
       if (!response.ok) return null;
       const { id, url, token } = await response.json();
