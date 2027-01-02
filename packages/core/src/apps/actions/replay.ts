@@ -42,6 +42,9 @@ export interface ReplayStore {
   /** Entries loaded before this run. Replay never matches past them, so rows
    *  appended during this run are never mistaken for history. */
   preloadedEntryCount?: number;
+  /** Cards can expose a longer prefix than the one this replay started with. */
+  persistedEntryCount?: number;
+  journalWrite?: Promise<void>;
   /** Set on a root that main runs in-process as a coordination action. Such a
    * root may not call other actions, since a nested call would run app code
    * in main; the engine refuses the call instead. */
